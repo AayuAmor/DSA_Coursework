@@ -19,6 +19,8 @@ public final class UIConstants {
   public static final int MAX_FEED_DELAY_MS = 3000;
   public static final int DEFAULT_FEED_DELAY_MS = 800;
   public static final int MAX_HISTORICAL_QUOTES_PER_SYMBOL = 5_000;
+  public static final int MIN_INDICATOR_PERIOD = 2;
+  public static final int MAX_INDICATOR_PERIOD = 200;
 
   public static final Color BLACK = Color.decode("#111111");
   public static final Color CHARCOAL = Color.decode("#1C1C1C");

@@ -6,9 +6,12 @@ import com.marketstream.concurrency.QuoteQueueManager;
 import com.marketstream.concurrency.StockDataConsumer;
 import com.marketstream.concurrency.StockDataProducer;
 import com.marketstream.model.AppStatus;
+import com.marketstream.model.IndicatorResult;
 import com.marketstream.model.StockQuote;
 import com.marketstream.service.HistoricalDataStore;
+import com.marketstream.service.IndicatorEngine;
 import com.marketstream.service.StockPriceGenerator;
+import com.marketstream.util.InputValidator;
 import com.marketstream.util.UIConstants;
 import com.marketstream.view.DashboardFrame;
 import com.marketstream.view.components.FeedControlPanel;
@@ -16,7 +19,9 @@ import com.marketstream.view.components.FeedStatisticsPanel;
 import com.marketstream.view.components.IndicatorSettingsPanel;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.util.List;
 import java.util.Objects;
+import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
 
 /**
@@ -95,7 +100,7 @@ public final class DashboardController {
       dashboardFrame.getIndicatorSettingsPanel();
     indicatorSettingsPanel
       .getCalculateButton()
-      .addActionListener(event -> handleCalculateIndicatorsPlaceholder());
+      .addActionListener(event -> handleCalculateIndicators());
     indicatorSettingsPanel
       .getCancelButton()
       .addActionListener(event -> handleCancelCalculationPlaceholder());
@@ -379,12 +384,104 @@ public final class DashboardController {
     return dashboardFrame.getQuoteTablePanel().getFeedStatisticsPanel();
   }
 
-  private void handleCalculateIndicatorsPlaceholder() {
+  private void handleCalculateIndicators() {
+    assert SwingUtilities.isEventDispatchThread() : "Indicator calculation is initiated on the EDT in Phase 5";
+    IndicatorSettingsPanel settingsPanel =
+      dashboardFrame.getIndicatorSettingsPanel();
+    settingsPanel.resetProgress();
+
+    String symbol = settingsPanel.getSelectedSymbol();
+    OptionalInt parsedPeriod = InputValidator.parseIntegerInRange(
+      settingsPanel.getWindowSizeText(),
+      UIConstants.MIN_INDICATOR_PERIOD,
+      UIConstants.MAX_INDICATOR_PERIOD
+    );
+
+    if (parsedPeriod.isEmpty()) {
+      showValidationMessage(
+        InputValidator.integerRangeError(
+          "Window Size",
+          UIConstants.MIN_INDICATOR_PERIOD,
+          UIConstants.MAX_INDICATOR_PERIOD
+        )
+      );
+      return;
+    }
+
+    int period = parsedPeriod.getAsInt();
+    List<Double> prices;
+    try {
+      prices = historicalDataStore.getPriceSnapshot(symbol);
+    } catch (IllegalArgumentException exception) {
+      showValidationMessage(exception.getMessage());
+      return;
+    }
+
+    if (prices.size() < period) {
+      showValidationMessage(
+        "At least " +
+          period +
+          " " +
+          symbol +
+          " prices are required, but only " +
+          prices.size() +
+          " are available."
+      );
+      return;
+    }
+
+    settingsPanel.setCalculationRunning(true);
+    settingsPanel.setProgress(0);
     dashboardFrame
       .getStatusBarPanel()
-      .setMessage(
-        "Indicator calculation is reserved for a later coursework phase."
+      .setApplicationStatus(AppStatus.CALCULATING);
+    dashboardFrame
+      .getStatusBarPanel()
+      .setMessage("Calculating SMA and EMA for " + symbol + ".");
+
+    try {
+      IndicatorResult result = IndicatorEngine.calculateIndicators(
+        symbol,
+        prices,
+        period
       );
+      dashboardFrame.getIndicatorResultPanel().displayResult(result);
+      settingsPanel.setProgress(100);
+      dashboardFrame
+        .getStatusBarPanel()
+        .setApplicationStatus(resolvePostCalculationStatus());
+      dashboardFrame
+        .getStatusBarPanel()
+        .setMessage(
+          "Calculated SMA and EMA for " +
+            result.getSymbol() +
+            " using " +
+            period +
+            " prices."
+        );
+    } catch (RuntimeException exception) {
+      settingsPanel.resetProgress();
+      dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.ERROR);
+      dashboardFrame
+        .getStatusBarPanel()
+        .setMessage("Indicator calculation failed: " + exception.getMessage());
+    } finally {
+      settingsPanel.setCalculationRunning(false);
+    }
+  }
+
+  private void showValidationMessage(final String message) {
+    dashboardFrame.getIndicatorSettingsPanel().resetProgress();
+    dashboardFrame.getIndicatorSettingsPanel().setCalculationRunning(false);
+    dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.WARNING);
+    dashboardFrame.getStatusBarPanel().setMessage(message);
+  }
+
+  private AppStatus resolvePostCalculationStatus() {
+    if (stockDataProducer.isRunning() || stockDataConsumer.isRunning()) {
+      return AppStatus.FEED_ACTIVE;
+    }
+    return AppStatus.STOPPED;
   }
 
   private void handleCancelCalculationPlaceholder() {

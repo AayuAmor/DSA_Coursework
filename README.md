@@ -29,36 +29,40 @@ Phase 3 introduced `QuoteQueueManager`, `StockDataProducer`, continuous quote pr
 
 ### Phase 4: Consumer Thread and EDT-Safe Updates
 
-Phase 4 completes the basic producer-consumer data pipeline:
+Phase 4 completed the basic producer-consumer pipeline. The consumer removes quotes with `queue.take()`, stores them in `HistoricalDataStore`, and the controller updates Swing components safely on the EDT.
+
+### Phase 5: SMA and EMA Algorithm Foundation
+
+Phase 5 adds synchronous financial indicator calculation for algorithm verification:
 
 ```text
-Producer Thread
+Calculate button
     ↓
-ArrayBlockingQueue
+Swing EDT validates input
     ↓
-Consumer Thread
+HistoricalDataStore snapshot
     ↓
-HistoricalDataStore
+IndicatorEngine
     ↓
-SwingUtilities.invokeLater()
+SMA and EMA
     ↓
-Swing EDT
+IndicatorResult
     ↓
-JTable
+IndicatorResultPanel
 ```
 
-Implemented Phase 4 behaviour:
+Implemented Phase 5 behaviour:
 
-- **Start Feed** starts the consumer first, then the producer.
-- Producer creates `StockQuote` objects and places them into the bounded queue.
-- Consumer waits with blocking `queue.take()` and removes quotes one at a time.
-- Consumer stores each quote in `HistoricalDataStore`.
-- Consumer never modifies Swing directly.
-- `DashboardController` marshals consumer callbacks to the Swing Event Dispatch Thread with `SwingUtilities.invokeLater()`.
-- The Swing EDT updates `QuoteTablePanel`, queue statistics, and status labels.
-- The queue now drains continuously instead of permanently filling to capacity.
-- The speed slider still changes producer delay safely while running.
-- **Stop Feed** interrupts both producer and consumer for cooperative shutdown.
+- `HistoricalDataStore` supplies defensive price snapshots.
+- `IndicatorEngine` is stateless, thread-safe and independent of Swing.
+- SMA uses a sliding window and runs in O(n).
+- EMA uses a single-pass recursive formula and runs in O(n).
+- Output lists stay aligned with input prices using `Double.NaN` before the first complete period.
+- `IndicatorResult` stores immutable calculation output with validation and latest-value helpers.
+- The result summary panel displays real latest price, SMA, EMA and calculation time.
+- Input validation rejects invalid periods and insufficient historical prices.
+
+Phase 5 limitation: indicator calculation still runs synchronously on the Swing EDT. This is temporary for algorithm verification.
 
 ## Queue vs Historical Storage
 
@@ -96,10 +100,10 @@ com.marketstream.Main
 - `DashboardFrame` main window
 - Header panel with application branding and static system-ready status
 - Data feed controls card with Start/Stop lifecycle controls
-- Indicator settings card
+- Indicator settings card with synchronous Phase 5 calculation trigger
+- Indicator result summary panel showing calculated values
 - Live market quote table updated by consumed queue data
-- Static custom-rendered price and indicator chart preview
-- Indicator result summary boxes
+- Static custom-rendered chart preview
 - Feed statistics display with queue usage updates
 - Mutable status bar for application, producer, consumer and queue states
 - Model classes:
@@ -109,36 +113,41 @@ com.marketstream.Main
 - Service classes:
   - `StockPriceGenerator`
   - `HistoricalDataStore`
+  - `IndicatorEngine`
 - Concurrency classes:
   - `QuoteQueueManager`
   - `StockDataProducer`
   - `StockDataConsumer`
   - `ProducerListener`
   - `ConsumerListener`
-- Utility classes for constants, component styling, and basic input parsing
+- Utility classes for constants, component styling, and input parsing
 
-## Deliberately Excluded from Phase 4
+## Deliberately Excluded from Phase 5
 
 The following are not implemented in this phase:
 
-- SMA algorithm
-- EMA algorithm
-- Indicator engine
-- Indicator `ExecutorService`
-- Configurable calculation thread pool
-- Progress calculations
-- Live indicator graph overlay
-- Complete input validation behaviour
+- `ExecutorService`
+- Indicator worker threads
+- `SwingWorker`
+- `Future`
+- Cancellation
+- Gradual progress updates
+- Configurable thread-pool behaviour
+- Real chart data
+- Live SMA/EMA chart overlays
 - Thread monitor dialog
 - Database logic
 - Network stock API integration
 
 ## Planned Next Phase
 
-The next phase will implement the indicator engine foundation, including:
+Phase 6 will move indicator calculation off the EDT and introduce:
 
-- SMA calculations
-- EMA calculations
-- Safe use of historical snapshots as indicator input
+- `ExecutorService`
+- Configurable indicator worker pool
+- Background calculation
+- Safe result return to the EDT
+- Progress updates
+- Cancellation
 
 These behaviours are planned only and are not complete in the current phase.

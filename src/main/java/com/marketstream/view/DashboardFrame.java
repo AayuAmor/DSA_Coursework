@@ -54,6 +54,10 @@ public final class DashboardFrame extends JFrame {
     return quoteTablePanel;
   }
 
+  public IndicatorResultPanel getIndicatorResultPanel() {
+    return indicatorResultPanel;
+  }
+
   public StatusBarPanel getStatusBarPanel() {
     return statusBarPanel;
   }
