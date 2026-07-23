@@ -1,6 +1,9 @@
 package com.marketstream.controller;
 
 import com.marketstream.concurrency.ConsumerListener;
+import com.marketstream.concurrency.IndicatorExecutorManager;
+import com.marketstream.concurrency.IndicatorTask;
+import com.marketstream.concurrency.IndicatorTaskListener;
 import com.marketstream.concurrency.ProducerListener;
 import com.marketstream.concurrency.QuoteQueueManager;
 import com.marketstream.concurrency.StockDataConsumer;
@@ -9,7 +12,6 @@ import com.marketstream.model.AppStatus;
 import com.marketstream.model.IndicatorResult;
 import com.marketstream.model.StockQuote;
 import com.marketstream.service.HistoricalDataStore;
-import com.marketstream.service.IndicatorEngine;
 import com.marketstream.service.StockPriceGenerator;
 import com.marketstream.util.InputValidator;
 import com.marketstream.util.UIConstants;
@@ -22,6 +24,9 @@ import java.awt.event.WindowEvent;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.SwingUtilities;
 
 /**
@@ -36,6 +41,10 @@ public final class DashboardController {
   private final HistoricalDataStore historicalDataStore;
   private final StockDataProducer stockDataProducer;
   private final StockDataConsumer stockDataConsumer;
+  private final IndicatorExecutorManager indicatorExecutorManager;
+  private final AtomicLong calculationSequence;
+  private Future<IndicatorResult> currentIndicatorFuture;
+  private long activeCalculationId;
   private long receivedQuoteCount;
 
   public DashboardController(final DashboardFrame dashboardFrame) {
@@ -43,7 +52,8 @@ public final class DashboardController {
       dashboardFrame,
       new StockPriceGenerator(),
       new QuoteQueueManager(UIConstants.QUEUE_CAPACITY),
-      new HistoricalDataStore()
+      new HistoricalDataStore(),
+      new IndicatorExecutorManager()
     );
   }
 
@@ -54,7 +64,8 @@ public final class DashboardController {
     final DashboardFrame dashboardFrame,
     final StockPriceGenerator stockPriceGenerator,
     final QuoteQueueManager quoteQueueManager,
-    final HistoricalDataStore historicalDataStore
+    final HistoricalDataStore historicalDataStore,
+    final IndicatorExecutorManager indicatorExecutorManager
   ) {
     this.dashboardFrame = Objects.requireNonNull(
       dashboardFrame,
@@ -68,6 +79,11 @@ public final class DashboardController {
       historicalDataStore,
       "historicalDataStore"
     );
+    this.indicatorExecutorManager = Objects.requireNonNull(
+      indicatorExecutorManager,
+      "indicatorExecutorManager"
+    );
+    calculationSequence = new AtomicLong();
     Objects.requireNonNull(stockPriceGenerator, "stockPriceGenerator");
     stockDataProducer = new StockDataProducer(
       stockPriceGenerator,
@@ -103,7 +119,7 @@ public final class DashboardController {
       .addActionListener(event -> handleCalculateIndicators());
     indicatorSettingsPanel
       .getCancelButton()
-      .addActionListener(event -> handleCancelCalculationPlaceholder());
+      .addActionListener(event -> handleCancelCalculation());
 
     dashboardFrame.addWindowListener(
       new WindowAdapter() {
@@ -358,13 +374,24 @@ public final class DashboardController {
   private void requestFeedStop() {
     stockDataProducer.stop();
     stockDataConsumer.stop();
+    cancelActiveIndicatorCalculation();
   }
 
   private void awaitFeedTermination() {
     try {
       stockDataProducer.awaitTermination(SHUTDOWN_WAIT_MILLIS);
       stockDataConsumer.awaitTermination(SHUTDOWN_WAIT_MILLIS);
+      indicatorExecutorManager.shutdown();
+      if (
+        !indicatorExecutorManager.awaitTermination(
+          SHUTDOWN_WAIT_MILLIS,
+          TimeUnit.MILLISECONDS
+        )
+      ) {
+        indicatorExecutorManager.shutdownNow();
+      }
     } catch (InterruptedException exception) {
+      indicatorExecutorManager.shutdownNow();
       Thread.currentThread().interrupt();
     }
   }
@@ -385,19 +412,27 @@ public final class DashboardController {
   }
 
   private void handleCalculateIndicators() {
-    assert SwingUtilities.isEventDispatchThread() : "Indicator calculation is initiated on the EDT in Phase 5";
+    assert SwingUtilities.isEventDispatchThread() : "Indicator calculation must be submitted from the EDT";
     IndicatorSettingsPanel settingsPanel =
       dashboardFrame.getIndicatorSettingsPanel();
-    settingsPanel.resetProgress();
+    if (isIndicatorCalculationActive()) {
+      dashboardFrame
+        .getStatusBarPanel()
+        .setMessage("An indicator calculation is already running.");
+      return;
+    }
 
+    settingsPanel.clearValidationState();
+    settingsPanel.resetProgress();
     String symbol = settingsPanel.getSelectedSymbol();
+
     OptionalInt parsedPeriod = InputValidator.parseIntegerInRange(
       settingsPanel.getWindowSizeText(),
       UIConstants.MIN_INDICATOR_PERIOD,
       UIConstants.MAX_INDICATOR_PERIOD
     );
-
     if (parsedPeriod.isEmpty()) {
+      settingsPanel.showWindowSizeValidationError();
       showValidationMessage(
         InputValidator.integerRangeError(
           "Window Size",
@@ -408,7 +443,21 @@ public final class DashboardController {
       return;
     }
 
+    OptionalInt parsedWorkers = InputValidator.parseIntegerInRange(
+      settingsPanel.getWorkerThreadsText(),
+      UIConstants.MIN_INDICATOR_WORKERS,
+      UIConstants.MAX_INDICATOR_WORKERS
+    );
+    if (parsedWorkers.isEmpty()) {
+      settingsPanel.showWorkerCountValidationError();
+      showValidationMessage(
+        "Worker Threads must be a whole number between 1 and 8."
+      );
+      return;
+    }
+
     int period = parsedPeriod.getAsInt();
+    int workerCount = parsedWorkers.getAsInt();
     List<Double> prices;
     try {
       prices = historicalDataStore.getPriceSnapshot(symbol);
@@ -418,6 +467,7 @@ public final class DashboardController {
     }
 
     if (prices.size() < period) {
+      settingsPanel.showWindowSizeValidationError();
       showValidationMessage(
         "At least " +
           period +
@@ -430,44 +480,151 @@ public final class DashboardController {
       return;
     }
 
-    settingsPanel.setCalculationRunning(true);
-    settingsPanel.setProgress(0);
-    dashboardFrame
-      .getStatusBarPanel()
-      .setApplicationStatus(AppStatus.CALCULATING);
-    dashboardFrame
-      .getStatusBarPanel()
-      .setMessage("Calculating SMA and EMA for " + symbol + ".");
-
+    long calculationId = calculationSequence.incrementAndGet();
+    activeCalculationId = calculationId;
     try {
-      IndicatorResult result = IndicatorEngine.calculateIndicators(
+      indicatorExecutorManager.configurePoolSize(workerCount);
+      IndicatorTask task = new IndicatorTask(
         symbol,
         prices,
-        period
+        period,
+        createIndicatorTaskListener(calculationId, workerCount)
       );
-      dashboardFrame.getIndicatorResultPanel().displayResult(result);
-      settingsPanel.setProgress(100);
+      settingsPanel.setCalculationRunning(true);
+      settingsPanel.setProgress(0);
       dashboardFrame
         .getStatusBarPanel()
-        .setApplicationStatus(resolvePostCalculationStatus());
+        .setApplicationStatus(AppStatus.CALCULATING);
       dashboardFrame
         .getStatusBarPanel()
         .setMessage(
-          "Calculated SMA and EMA for " +
-            result.getSymbol() +
-            " using " +
-            period +
-            " prices."
+          "Indicator calculation submitted to background worker pool."
         );
+      currentIndicatorFuture = indicatorExecutorManager.submit(task);
     } catch (RuntimeException exception) {
+      activeCalculationId = 0L;
+      currentIndicatorFuture = null;
+      settingsPanel.setCalculationRunning(false);
       settingsPanel.resetProgress();
       dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.ERROR);
       dashboardFrame
         .getStatusBarPanel()
-        .setMessage("Indicator calculation failed: " + exception.getMessage());
-    } finally {
-      settingsPanel.setCalculationRunning(false);
+        .setMessage(
+          "Indicator calculation could not start: " + exception.getMessage()
+        );
     }
+  }
+
+  private IndicatorTaskListener createIndicatorTaskListener(
+    final long calculationId,
+    final int workerCount
+  ) {
+    return new IndicatorTaskListener() {
+      @Override
+      public void onProgressChanged(final int progress) {
+        SwingUtilities.invokeLater(() -> {
+          if (isCurrentCalculation(calculationId)) {
+            dashboardFrame.getIndicatorSettingsPanel().setProgress(progress);
+          }
+        });
+      }
+
+      @Override
+      public void onTaskStarted() {
+        SwingUtilities.invokeLater(() -> {
+          if (isCurrentCalculation(calculationId)) {
+            dashboardFrame
+              .getStatusBarPanel()
+              .setApplicationStatus(AppStatus.CALCULATING);
+            dashboardFrame
+              .getStatusBarPanel()
+              .setMessage("Indicator worker is calculating SMA and EMA.");
+          }
+        });
+      }
+
+      @Override
+      public void onTaskCompleted(final IndicatorResult result) {
+        SwingUtilities.invokeLater(() ->
+          handleIndicatorCompleted(calculationId, result, workerCount)
+        );
+      }
+
+      @Override
+      public void onTaskCancelled() {
+        SwingUtilities.invokeLater(() ->
+          handleIndicatorCancelled(calculationId)
+        );
+      }
+
+      @Override
+      public void onTaskFailed(final Throwable error) {
+        SwingUtilities.invokeLater(() -> handleIndicatorFailed(calculationId));
+      }
+    };
+  }
+
+  private void handleIndicatorCompleted(
+    final long calculationId,
+    final IndicatorResult result,
+    final int workerCount
+  ) {
+    if (!isCurrentCalculation(calculationId)) {
+      return;
+    }
+    dashboardFrame.getIndicatorResultPanel().displayResult(result);
+    dashboardFrame.getIndicatorSettingsPanel().setProgress(100);
+    restoreIndicatorControls();
+    dashboardFrame
+      .getStatusBarPanel()
+      .setApplicationStatus(resolvePostCalculationStatus());
+    dashboardFrame
+      .getStatusBarPanel()
+      .setMessage(
+        "Indicator calculation completed using a pool configured with " +
+          workerCount +
+          " workers."
+      );
+  }
+
+  private void handleIndicatorCancelled(final long calculationId) {
+    if (!isCurrentCalculation(calculationId)) {
+      return;
+    }
+    dashboardFrame.getIndicatorSettingsPanel().resetProgress();
+    restoreIndicatorControls();
+    dashboardFrame
+      .getStatusBarPanel()
+      .setApplicationStatus(resolvePostCalculationStatus());
+    dashboardFrame
+      .getStatusBarPanel()
+      .setMessage("Indicator calculation was cancelled.");
+  }
+
+  private void handleIndicatorFailed(final long calculationId) {
+    if (!isCurrentCalculation(calculationId)) {
+      return;
+    }
+    dashboardFrame.getIndicatorSettingsPanel().resetProgress();
+    restoreIndicatorControls();
+    dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.ERROR);
+    dashboardFrame
+      .getStatusBarPanel()
+      .setMessage("Indicator calculation failed. Please try again.");
+  }
+
+  private void restoreIndicatorControls() {
+    dashboardFrame.getIndicatorSettingsPanel().setCalculationRunning(false);
+    currentIndicatorFuture = null;
+    activeCalculationId = 0L;
+  }
+
+  private boolean isCurrentCalculation(final long calculationId) {
+    return calculationId != 0L && calculationId == activeCalculationId;
+  }
+
+  private boolean isIndicatorCalculationActive() {
+    return currentIndicatorFuture != null && !currentIndicatorFuture.isDone();
   }
 
   private void showValidationMessage(final String message) {
@@ -484,9 +641,32 @@ public final class DashboardController {
     return AppStatus.STOPPED;
   }
 
-  private void handleCancelCalculationPlaceholder() {
-    dashboardFrame
-      .getStatusBarPanel()
-      .setMessage("Cancellation is reserved for a later coursework phase.");
+  private void handleCancelCalculation() {
+    assert SwingUtilities.isEventDispatchThread() : "Indicator cancellation must be requested from the EDT";
+    if (!isIndicatorCalculationActive()) {
+      dashboardFrame
+        .getStatusBarPanel()
+        .setMessage("No indicator calculation is running.");
+      return;
+    }
+    long calculationId = activeCalculationId;
+    boolean cancellationRequested = currentIndicatorFuture.cancel(true);
+    if (cancellationRequested) {
+      dashboardFrame
+        .getStatusBarPanel()
+        .setMessage("Cancelling indicator calculation...");
+      if (
+        currentIndicatorFuture != null && currentIndicatorFuture.isCancelled()
+      ) {
+        handleIndicatorCancelled(calculationId);
+      }
+    }
+  }
+
+  private void cancelActiveIndicatorCalculation() {
+    Future<IndicatorResult> future = currentIndicatorFuture;
+    if (future != null && !future.isDone()) {
+      future.cancel(true);
+    }
   }
 }

@@ -33,7 +33,9 @@ public final class IndicatorSettingsPanel extends JPanel {
     symbolComboBox = new JComboBox<>(new String[] { "AAPL", "GOOG", "MSFT" });
     symbolComboBox.setPreferredSize(new Dimension(110, 32));
     windowSizeField = ComponentFactory.createTextField("20");
-    workerThreadsField = ComponentFactory.createTextField("4");
+    workerThreadsField = ComponentFactory.createTextField(
+      String.valueOf(UIConstants.DEFAULT_INDICATOR_WORKERS)
+    );
     calculateButton = ComponentFactory.createPrimaryButton(
       "Calculate Indicators"
     );
@@ -76,7 +78,27 @@ public final class IndicatorSettingsPanel extends JPanel {
 
   public void setCalculationRunning(final boolean running) {
     calculateButton.setEnabled(!running);
-    cancelButton.setEnabled(false);
+    cancelButton.setEnabled(running);
+    symbolComboBox.setEnabled(!running);
+    windowSizeField.setEnabled(!running);
+    workerThreadsField.setEnabled(!running);
+  }
+
+  public void setWorkerThreadText(final String text) {
+    workerThreadsField.setText(text);
+  }
+
+  public void clearValidationState() {
+    windowSizeField.setBackground(UIConstants.WHITE);
+    workerThreadsField.setBackground(UIConstants.WHITE);
+  }
+
+  public void showWindowSizeValidationError() {
+    windowSizeField.setBackground(UIConstants.PALE_GREY);
+  }
+
+  public void showWorkerCountValidationError() {
+    workerThreadsField.setBackground(UIConstants.PALE_GREY);
   }
 
   public void setProgress(final int progress) {

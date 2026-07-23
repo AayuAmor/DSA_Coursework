@@ -12,6 +12,7 @@ MarketStream is a Java Swing desktop application foundation for a university Dat
 - Custom Swing rendering for the static chart preview
 - JUnit 5 for unit testing
 - `ArrayBlockingQueue` for bounded producer-consumer transport
+- `ExecutorService` for background indicator calculations
 
 ## Current Status
 
@@ -33,36 +34,55 @@ Phase 4 completed the basic producer-consumer pipeline. The consumer removes quo
 
 ### Phase 5: SMA and EMA Algorithm Foundation
 
-Phase 5 adds synchronous financial indicator calculation for algorithm verification:
+Phase 5 added stateless SMA/EMA calculations, immutable `IndicatorResult` output, validation, and a synchronous result display for algorithm verification.
+
+### Phase 6: Background Indicator Thread Pool
+
+Phase 6 moves indicator calculation off the Swing EDT and into a configurable background worker pool:
 
 ```text
 Calculate button
     ↓
-Swing EDT validates input
+Swing EDT validation
     ↓
-HistoricalDataStore snapshot
+Historical price snapshot
     ↓
-IndicatorEngine
+ExecutorService
     ↓
-SMA and EMA
+Indicator Worker Thread
     ↓
 IndicatorResult
     ↓
-IndicatorResultPanel
+SwingUtilities.invokeLater
+    ↓
+Swing EDT result display
 ```
 
-Implemented Phase 5 behaviour:
+Cancellation workflow:
 
-- `HistoricalDataStore` supplies defensive price snapshots.
-- `IndicatorEngine` is stateless, thread-safe and independent of Swing.
-- SMA uses a sliding window and runs in O(n).
-- EMA uses a single-pass recursive formula and runs in O(n).
-- Output lists stay aligned with input prices using `Double.NaN` before the first complete period.
-- `IndicatorResult` stores immutable calculation output with validation and latest-value helpers.
-- The result summary panel displays real latest price, SMA, EMA and calculation time.
-- Input validation rejects invalid periods and insufficient historical prices.
+```text
+Cancel button
+    ↓
+Future.cancel(true)
+    ↓
+Worker interruption
+    ↓
+EDT resets controls
+```
 
-Phase 5 limitation: indicator calculation still runs synchronously on the Swing EDT. This is temporary for algorithm verification.
+Implemented Phase 6 behaviour:
+
+- The EDT validates symbol, period and worker count.
+- `HistoricalDataStore` supplies a defensive price snapshot before task submission.
+- `IndicatorExecutorManager` owns a fixed-size `ThreadPoolExecutor`.
+- `IndicatorTask` calculates SMA and EMA on a worker thread.
+- Progress is reported in meaningful stages: 5%, 15%, 50%, 85%, 100%.
+- Progress/result/cancel/error callbacks are marshalled back to the EDT.
+- `Future.cancel(true)` enables cooperative cancellation.
+- One active GUI indicator calculation is allowed at a time.
+- Worker-count input configures the pool size from 1 to 8 workers.
+- The worker pool supports future concurrent indicator tasks, but a single SMA/EMA calculation remains sequential.
+- Window close cancels active indicator work and shuts down indicator workers.
 
 ## Queue vs Historical Storage
 
@@ -78,7 +98,7 @@ HistoricalDataStore:
 - Retained stock quote history after consumption
 - Thread-safe storage grouped by symbol
 - Returns defensive snapshots
-- Intended as future input for SMA and EMA calculations
+- Intended as input for SMA and EMA calculations
 - Uses a per-symbol retention limit to avoid unlimited in-memory growth
 
 ## How to Run
@@ -100,7 +120,7 @@ com.marketstream.Main
 - `DashboardFrame` main window
 - Header panel with application branding and static system-ready status
 - Data feed controls card with Start/Stop lifecycle controls
-- Indicator settings card with synchronous Phase 5 calculation trigger
+- Indicator settings card with worker-count configuration and cancellation
 - Indicator result summary panel showing calculated values
 - Live market quote table updated by consumed queue data
 - Static custom-rendered chart preview
@@ -120,34 +140,23 @@ com.marketstream.Main
   - `StockDataConsumer`
   - `ProducerListener`
   - `ConsumerListener`
+  - `IndicatorExecutorManager`
+  - `IndicatorTask`
+  - `IndicatorTaskListener`
 - Utility classes for constants, component styling, and input parsing
 
-## Deliberately Excluded from Phase 5
+## Deliberately Excluded from Phase 6
 
 The following are not implemented in this phase:
 
-- `ExecutorService`
-- Indicator worker threads
-- `SwingWorker`
-- `Future`
-- Cancellation
-- Gradual progress updates
-- Configurable thread-pool behaviour
-- Real chart data
-- Live SMA/EMA chart overlays
+- Dynamic chart data
+- Live price chart updates
+- SMA chart overlay
+- EMA chart overlay
 - Thread monitor dialog
 - Database logic
-- Network stock API integration
+- External stock API
+- Graph export
+- Report generation
 
-## Planned Next Phase
-
-Phase 6 will move indicator calculation off the EDT and introduce:
-
-- `ExecutorService`
-- Configurable indicator worker pool
-- Background calculation
-- Safe result return to the EDT
-- Progress updates
-- Cancellation
-
-These behaviours are planned only and are not complete in the current phase.
+The chart still uses preview data. Dynamic Price, SMA and EMA chart integration belongs to a later phase.
