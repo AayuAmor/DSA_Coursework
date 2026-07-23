@@ -1,10 +1,13 @@
 package com.marketstream.controller;
 
+import com.marketstream.concurrency.ConsumerListener;
 import com.marketstream.concurrency.ProducerListener;
 import com.marketstream.concurrency.QuoteQueueManager;
+import com.marketstream.concurrency.StockDataConsumer;
 import com.marketstream.concurrency.StockDataProducer;
 import com.marketstream.model.AppStatus;
 import com.marketstream.model.StockQuote;
+import com.marketstream.service.HistoricalDataStore;
 import com.marketstream.service.StockPriceGenerator;
 import com.marketstream.util.UIConstants;
 import com.marketstream.view.DashboardFrame;
@@ -17,36 +20,36 @@ import java.util.Objects;
 import javax.swing.SwingUtilities;
 
 /**
- * Controller coordinating the Phase 3 producer and bounded queue lifecycle.
+ * Controller coordinating the Phase 4 producer-consumer lifecycle and EDT-safe UI updates.
  */
 public final class DashboardController {
 
-  private static final long PRODUCER_SHUTDOWN_WAIT_MILLIS = 1_000L;
+  private static final long SHUTDOWN_WAIT_MILLIS = 1_000L;
 
   private final DashboardFrame dashboardFrame;
   private final QuoteQueueManager quoteQueueManager;
+  private final HistoricalDataStore historicalDataStore;
   private final StockDataProducer stockDataProducer;
+  private final StockDataConsumer stockDataConsumer;
   private long receivedQuoteCount;
 
   public DashboardController(final DashboardFrame dashboardFrame) {
     this(
       dashboardFrame,
       new StockPriceGenerator(),
-      new QuoteQueueManager(UIConstants.QUEUE_CAPACITY)
+      new QuoteQueueManager(UIConstants.QUEUE_CAPACITY),
+      new HistoricalDataStore()
     );
   }
 
   /**
-   * Creates a controller with injectable Phase 3 services for testability.
-   *
-   * @param dashboardFrame main dashboard view
-   * @param stockPriceGenerator stock quote generator service
-   * @param quoteQueueManager bounded quote queue
+   * Creates a controller with injectable Phase 4 services for testing and extension.
    */
   public DashboardController(
     final DashboardFrame dashboardFrame,
     final StockPriceGenerator stockPriceGenerator,
-    final QuoteQueueManager quoteQueueManager
+    final QuoteQueueManager quoteQueueManager,
+    final HistoricalDataStore historicalDataStore
   ) {
     this.dashboardFrame = Objects.requireNonNull(
       dashboardFrame,
@@ -56,6 +59,10 @@ public final class DashboardController {
       quoteQueueManager,
       "quoteQueueManager"
     );
+    this.historicalDataStore = Objects.requireNonNull(
+      historicalDataStore,
+      "historicalDataStore"
+    );
     Objects.requireNonNull(stockPriceGenerator, "stockPriceGenerator");
     stockDataProducer = new StockDataProducer(
       stockPriceGenerator,
@@ -63,8 +70,13 @@ public final class DashboardController {
       createProducerListener(),
       UIConstants.DEFAULT_FEED_DELAY_MS
     );
+    stockDataConsumer = new StockDataConsumer(
+      quoteQueueManager,
+      historicalDataStore,
+      createConsumerListener()
+    );
     registerInterfaceListeners();
-    initialisePhaseThreeState();
+    initialisePhaseFourState();
   }
 
   private void registerInterfaceListeners() {
@@ -98,15 +110,18 @@ public final class DashboardController {
     );
   }
 
-  private void initialisePhaseThreeState() {
+  private void initialisePhaseFourState() {
     FeedControlPanel feedControlPanel = dashboardFrame.getFeedControlPanel();
     feedControlPanel.setDelayText(feedControlPanel.getSelectedDelayMillis());
     feedControlPanel.setFeedRunning(false);
-    updateStatistics(0L, 0, quoteQueueManager.capacity());
-
+    updateStatistics(
+      0L,
+      quoteQueueManager.size(),
+      quoteQueueManager.capacity()
+    );
     dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.IDLE);
     dashboardFrame.getStatusBarPanel().setProducerState("Stopped");
-    dashboardFrame.getStatusBarPanel().setConsumerState("Not Started");
+    dashboardFrame.getStatusBarPanel().setConsumerState("Stopped");
     dashboardFrame
       .getStatusBarPanel()
       .setQueueState(quoteQueueManager.size(), quoteQueueManager.capacity());
@@ -123,9 +138,11 @@ public final class DashboardController {
         final int queueSize,
         final int capacity
       ) {
-        SwingUtilities.invokeLater(() ->
-          handleQuoteProducedOnEdt(queueSize, capacity)
-        );
+        SwingUtilities.invokeLater(() -> {
+          dashboardFrame.getStatusBarPanel().setProducerState("Running");
+          dashboardFrame.getStatusBarPanel().setQueueState(queueSize, capacity);
+          getFeedStatisticsPanel().setQueueUsage(queueSize, capacity);
+        });
       }
 
       @Override
@@ -135,32 +152,14 @@ public final class DashboardController {
             .getStatusBarPanel()
             .setApplicationStatus(AppStatus.FEED_ACTIVE);
           dashboardFrame.getStatusBarPanel().setProducerState("Running");
-          dashboardFrame.getStatusBarPanel().setConsumerState("Not Started");
-          dashboardFrame
-            .getStatusBarPanel()
-            .setQueueState(
-              quoteQueueManager.size(),
-              quoteQueueManager.capacity()
-            );
         });
       }
 
       @Override
       public void onProducerStopped() {
-        SwingUtilities.invokeLater(() -> {
-          dashboardFrame.getFeedControlPanel().setFeedRunning(false);
-          dashboardFrame
-            .getStatusBarPanel()
-            .setApplicationStatus(AppStatus.STOPPED);
-          dashboardFrame.getStatusBarPanel().setProducerState("Stopped");
-          dashboardFrame.getStatusBarPanel().setConsumerState("Not Started");
-          dashboardFrame
-            .getStatusBarPanel()
-            .setQueueState(
-              quoteQueueManager.size(),
-              quoteQueueManager.capacity()
-            );
-        });
+        SwingUtilities.invokeLater(() ->
+          dashboardFrame.getStatusBarPanel().setProducerState("Stopped")
+        );
       }
 
       @Override
@@ -169,17 +168,8 @@ public final class DashboardController {
         final int capacity
       ) {
         SwingUtilities.invokeLater(() -> {
-          dashboardFrame
-            .getStatusBarPanel()
-            .setApplicationStatus(AppStatus.WARNING);
           dashboardFrame.getStatusBarPanel().setProducerState("Waiting");
-          dashboardFrame.getStatusBarPanel().setConsumerState("Not Started");
           dashboardFrame.getStatusBarPanel().setQueueState(queueSize, capacity);
-          dashboardFrame
-            .getStatusBarPanel()
-            .setMessage(
-              "Queue is full. Producer is waiting for Phase 4 consumer capacity."
-            );
           getFeedStatisticsPanel().setQueueUsage(queueSize, capacity);
         });
       }
@@ -202,58 +192,128 @@ public final class DashboardController {
     };
   }
 
-  private void handleQuoteProducedOnEdt(
+  private ConsumerListener createConsumerListener() {
+    return new ConsumerListener() {
+      @Override
+      public void onConsumerStarted() {
+        SwingUtilities.invokeLater(() -> {
+          dashboardFrame
+            .getStatusBarPanel()
+            .setApplicationStatus(AppStatus.FEED_ACTIVE);
+          dashboardFrame.getStatusBarPanel().setConsumerState("Waiting");
+        });
+      }
+
+      @Override
+      public void onQuoteConsumed(
+        final StockQuote quote,
+        final int queueSize,
+        final int queueCapacity,
+        final int totalHistoricalCount
+      ) {
+        SwingUtilities.invokeLater(() ->
+          handleQuoteConsumedOnEdt(
+            quote,
+            queueSize,
+            queueCapacity,
+            totalHistoricalCount
+          )
+        );
+      }
+
+      @Override
+      public void onConsumerWaiting() {
+        SwingUtilities.invokeLater(() -> {
+          if (stockDataConsumer.isRunning()) {
+            dashboardFrame.getStatusBarPanel().setConsumerState("Waiting");
+          }
+        });
+      }
+
+      @Override
+      public void onConsumerStopped() {
+        SwingUtilities.invokeLater(() ->
+          dashboardFrame.getStatusBarPanel().setConsumerState("Stopped")
+        );
+      }
+
+      @Override
+      public void onConsumerError(final Throwable error) {
+        SwingUtilities.invokeLater(() -> {
+          dashboardFrame.getFeedControlPanel().setFeedRunning(false);
+          dashboardFrame
+            .getStatusBarPanel()
+            .setApplicationStatus(AppStatus.ERROR);
+          dashboardFrame.getStatusBarPanel().setConsumerState("Stopped");
+          dashboardFrame
+            .getStatusBarPanel()
+            .setMessage(
+              "Consumer stopped after an error: " + error.getMessage()
+            );
+        });
+      }
+    };
+  }
+
+  private void handleQuoteConsumedOnEdt(
+    final StockQuote quote,
     final int queueSize,
-    final int capacity
+    final int queueCapacity,
+    final int totalHistoricalCount
   ) {
     receivedQuoteCount++;
-    updateStatistics(receivedQuoteCount, queueSize, capacity);
+    dashboardFrame.getQuoteTablePanel().addQuote(quote);
+    updateStatistics(receivedQuoteCount, queueSize, queueCapacity);
     dashboardFrame
       .getStatusBarPanel()
       .setApplicationStatus(AppStatus.FEED_ACTIVE);
-    dashboardFrame.getStatusBarPanel().setProducerState("Running");
-    dashboardFrame.getStatusBarPanel().setConsumerState("Not Started");
-    dashboardFrame.getStatusBarPanel().setQueueState(queueSize, capacity);
+    dashboardFrame
+      .getStatusBarPanel()
+      .setProducerState(stockDataProducer.isRunning() ? "Running" : "Stopped");
+    dashboardFrame.getStatusBarPanel().setConsumerState("Processing");
+    dashboardFrame.getStatusBarPanel().setQueueState(queueSize, queueCapacity);
     dashboardFrame
       .getStatusBarPanel()
       .setMessage(
-        "Quote produced and queued. Waiting for consumer implementation."
+        String.format(
+          "Consumed %s quote at $%.2f. History contains %d quotes.",
+          quote.getSymbol(),
+          quote.getPrice(),
+          totalHistoricalCount
+        )
       );
   }
 
   private void handleStartFeed() {
-    if (stockDataProducer.isRunning()) {
+    if (stockDataProducer.isRunning() || stockDataConsumer.isRunning()) {
       return;
     }
     int selectedDelay = dashboardFrame
       .getFeedControlPanel()
       .getSelectedDelayMillis();
     stockDataProducer.setDelayMillis(selectedDelay);
+    stockDataConsumer.start();
     stockDataProducer.start();
     dashboardFrame.getFeedControlPanel().setFeedRunning(true);
     dashboardFrame
       .getStatusBarPanel()
       .setApplicationStatus(AppStatus.FEED_ACTIVE);
     dashboardFrame.getStatusBarPanel().setProducerState("Running");
-    dashboardFrame.getStatusBarPanel().setConsumerState("Not Started");
+    dashboardFrame.getStatusBarPanel().setConsumerState("Waiting");
     dashboardFrame
       .getStatusBarPanel()
       .setQueueState(quoteQueueManager.size(), quoteQueueManager.capacity());
     dashboardFrame
       .getStatusBarPanel()
-      .setMessage(
-        "Data feed started. Producer is generating quotes every " +
-          selectedDelay +
-          " ms."
-      );
+      .setMessage("Data feed started. Producer and consumer are running.");
   }
 
   private void handleStopFeed() {
-    stockDataProducer.stop();
+    requestFeedStop();
     dashboardFrame.getFeedControlPanel().setFeedRunning(false);
     dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.STOPPED);
     dashboardFrame.getStatusBarPanel().setProducerState("Stopped");
-    dashboardFrame.getStatusBarPanel().setConsumerState("Not Started");
+    dashboardFrame.getStatusBarPanel().setConsumerState("Stopped");
     dashboardFrame
       .getStatusBarPanel()
       .setQueueState(quoteQueueManager.size(), quoteQueueManager.capacity());
@@ -262,7 +322,9 @@ public final class DashboardController {
       .setMessage(
         "Data feed stopped safely. " +
           quoteQueueManager.size() +
-          " quotes remain in the queue."
+          " quotes remain queued and " +
+          historicalDataStore.getTotalQuoteCount() +
+          " quotes are stored."
       );
   }
 
@@ -279,13 +341,27 @@ public final class DashboardController {
   }
 
   private void handleWindowClosing() {
+    requestFeedStop();
+    Thread shutdownWaiter = new Thread(() -> {
+      awaitFeedTermination();
+      SwingUtilities.invokeLater(dashboardFrame::dispose);
+    }, "MarketStream-Shutdown");
+    shutdownWaiter.setDaemon(true);
+    shutdownWaiter.start();
+  }
+
+  private void requestFeedStop() {
     stockDataProducer.stop();
+    stockDataConsumer.stop();
+  }
+
+  private void awaitFeedTermination() {
     try {
-      stockDataProducer.awaitTermination(PRODUCER_SHUTDOWN_WAIT_MILLIS);
+      stockDataProducer.awaitTermination(SHUTDOWN_WAIT_MILLIS);
+      stockDataConsumer.awaitTermination(SHUTDOWN_WAIT_MILLIS);
     } catch (InterruptedException exception) {
       Thread.currentThread().interrupt();
     }
-    dashboardFrame.dispose();
   }
 
   private void updateStatistics(

@@ -11,48 +11,71 @@ MarketStream is a Java Swing desktop application foundation for a university Dat
 - MVC-inspired package separation
 - Custom Swing rendering for the static chart preview
 - JUnit 5 for unit testing
-- `ArrayBlockingQueue` for bounded producer backpressure
+- `ArrayBlockingQueue` for bounded producer-consumer transport
 
 ## Current Status
 
 ### Phase 1: Static GUI Foundation
 
-Phase 1 implemented the static application shell and professional monochromatic dashboard GUI. The interface provides the main dashboard layout, controls, quote table, static chart preview, result cards, feed statistics, and status bar.
+Phase 1 implemented the static application shell and professional monochromatic dashboard GUI.
 
 ### Phase 2: Stock Data Foundation
 
-Phase 2 introduced the immutable `StockQuote` model, the testable `StockPriceGenerator` service, and a synchronous quote-table display pipeline used to verify generated quote data.
+Phase 2 introduced the immutable `StockQuote` model, the testable `StockPriceGenerator` service, and real quote table formatting support.
 
 ### Phase 3: Producer and Bounded Queue
 
-Phase 3 introduces the first multithreaded component: a dedicated producer thread and a bounded thread-safe quote queue.
+Phase 3 introduced `QuoteQueueManager`, `StockDataProducer`, continuous quote production, dynamic producer delay, and safe producer lifecycle controls.
 
-Current Phase 3 workflow:
+### Phase 4: Consumer Thread and EDT-Safe Updates
+
+Phase 4 completes the basic producer-consumer data pipeline:
 
 ```text
-Start Feed
-    ↓
 Producer Thread
     ↓
-StockPriceGenerator
-    ↓
-StockQuote
-    ↓
 ArrayBlockingQueue
+    ↓
+Consumer Thread
+    ↓
+HistoricalDataStore
+    ↓
+SwingUtilities.invokeLater()
+    ↓
+Swing EDT
+    ↓
+JTable
 ```
 
-Implemented Phase 3 behaviour:
+Implemented Phase 4 behaviour:
 
-- **Start Feed** launches one dedicated `MarketStream-Producer` thread.
-- `StockDataProducer` continuously creates `StockQuote` objects.
-- `QuoteQueueManager` wraps an `ArrayBlockingQueue<StockQuote>`.
-- Queue capacity is bounded to prevent uncontrolled memory growth.
-- `queue.put()` creates backpressure when the queue is full.
-- The speed slider safely changes the producer delay without restarting the producer.
-- Producer callbacks are marshalled to the Swing Event Dispatch Thread before updating GUI state.
-- **Stop Feed** uses cooperative shutdown and thread interruption.
-- The queue may fill to `100 / 100` because there is intentionally no consumer yet.
-- The quote table remains empty in Phase 3 because queued quotes are not consumed until Phase 4.
+- **Start Feed** starts the consumer first, then the producer.
+- Producer creates `StockQuote` objects and places them into the bounded queue.
+- Consumer waits with blocking `queue.take()` and removes quotes one at a time.
+- Consumer stores each quote in `HistoricalDataStore`.
+- Consumer never modifies Swing directly.
+- `DashboardController` marshals consumer callbacks to the Swing Event Dispatch Thread with `SwingUtilities.invokeLater()`.
+- The Swing EDT updates `QuoteTablePanel`, queue statistics, and status labels.
+- The queue now drains continuously instead of permanently filling to capacity.
+- The speed slider still changes producer delay safely while running.
+- **Stop Feed** interrupts both producer and consumer for cooperative shutdown.
+
+## Queue vs Historical Storage
+
+Queue:
+
+- Temporary transport between producer and consumer
+- Bounded with `ArrayBlockingQueue`
+- Items are removed by the consumer using `take()`
+- Prevents uncontrolled memory growth and provides backpressure
+
+HistoricalDataStore:
+
+- Retained stock quote history after consumption
+- Thread-safe storage grouped by symbol
+- Returns defensive snapshots
+- Intended as future input for SMA and EMA calculations
+- Uses a per-symbol retention limit to avoid unlimited in-memory growth
 
 ## How to Run
 
@@ -74,7 +97,7 @@ com.marketstream.Main
 - Header panel with application branding and static system-ready status
 - Data feed controls card with Start/Stop lifecycle controls
 - Indicator settings card
-- Live market quote table, intentionally empty during Phase 3
+- Live market quote table updated by consumed queue data
 - Static custom-rendered price and indicator chart preview
 - Indicator result summary boxes
 - Feed statistics display with queue usage updates
@@ -83,38 +106,39 @@ com.marketstream.Main
   - `StockQuote`
   - `IndicatorResult`
   - `AppStatus`
-- Service class:
+- Service classes:
   - `StockPriceGenerator`
+  - `HistoricalDataStore`
 - Concurrency classes:
   - `QuoteQueueManager`
   - `StockDataProducer`
+  - `StockDataConsumer`
   - `ProducerListener`
+  - `ConsumerListener`
 - Utility classes for constants, component styling, and basic input parsing
 
-## Deliberately Excluded from Phase 3
+## Deliberately Excluded from Phase 4
 
 The following are not implemented in this phase:
 
-- Consumer thread
-- `queue.take()` processing loop
-- Quote-table updates from queued data
-- Historical data storage
-- SMA and EMA algorithms
-- Indicator thread pool
-- `SwingWorker`
-- Dynamic graph data
+- SMA algorithm
+- EMA algorithm
+- Indicator engine
+- Indicator `ExecutorService`
+- Configurable calculation thread pool
+- Progress calculations
+- Live indicator graph overlay
 - Complete input validation behaviour
-- Thread monitor
+- Thread monitor dialog
 - Database logic
 - Network stock API integration
 
 ## Planned Next Phase
 
-Phase 4 will implement:
+The next phase will implement the indicator engine foundation, including:
 
-- Consumer thread
-- `queue.take()` usage
-- Historical storage
-- Safe quote-table updates through the Swing Event Dispatch Thread
+- SMA calculations
+- EMA calculations
+- Safe use of historical snapshots as indicator input
 
 These behaviours are planned only and are not complete in the current phase.

@@ -1,4 +1,4 @@
 /**
- * Phase 3 concurrency components for bounded quote buffering and producer lifecycle management.
+ * Concurrency components for bounded quote buffering plus producer and consumer lifecycle management.
  */
 package com.marketstream.concurrency;

@@ -63,6 +63,7 @@ public final class QuoteTablePanel extends JPanel {
    * @param quote quote to display; null values are ignored safely
    */
   public void addQuote(final StockQuote quote) {
+    assert SwingUtilities.isEventDispatchThread() : "Quote table updates must run on the EDT";
     if (quote == null) {
       return;
     }
