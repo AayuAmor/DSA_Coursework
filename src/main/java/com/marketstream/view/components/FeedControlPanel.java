@@ -15,7 +15,7 @@ import javax.swing.JSlider;
 import javax.swing.plaf.basic.BasicSliderUI;
 
 /**
- * Static data feed control card for Phase 1.
+ * Static data feed control card for the dashboard.
  */
 public final class FeedControlPanel extends JPanel {
 
@@ -25,6 +25,7 @@ public final class FeedControlPanel extends JPanel {
 
   private final JButton startFeedButton;
   private final JButton stopFeedButton;
+  private final JButton generateTestQuoteButton;
   private final JSlider speedSlider;
   private final JLabel delayLabel;
 
@@ -34,6 +35,9 @@ public final class FeedControlPanel extends JPanel {
 
     startFeedButton = ComponentFactory.createPrimaryButton("Start Feed");
     stopFeedButton = ComponentFactory.createSecondaryButton("Stop Feed");
+    generateTestQuoteButton = ComponentFactory.createDarkButton(
+      "Generate Test Quote"
+    );
     speedSlider = createSpeedSlider();
     delayLabel = new JLabel("Delay: 800 ms");
     delayLabel.setFont(UIConstants.BODY_BOLD_FONT);
@@ -58,6 +62,17 @@ public final class FeedControlPanel extends JPanel {
     return stopFeedButton;
   }
 
+  /**
+   * Returns the temporary Phase 2 verification control. This button generates one
+   * synchronous test quote and will be removed or replaced when the producer
+   * thread is implemented in Phase 3.
+   *
+   * @return temporary test quote button
+   */
+  public JButton getGenerateTestQuoteButton() {
+    return generateTestQuoteButton;
+  }
+
   public JSlider getSpeedSlider() {
     return speedSlider;
   }
@@ -73,6 +88,7 @@ public final class FeedControlPanel extends JPanel {
     panel.setOpaque(false);
     panel.add(startFeedButton);
     panel.add(stopFeedButton);
+    panel.add(generateTestQuoteButton);
     panel.add(ComponentFactory.createFormLabel("Update Speed"));
     panel.add(speedSlider);
     panel.add(delayLabel);

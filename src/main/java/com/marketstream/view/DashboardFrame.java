@@ -21,110 +21,120 @@ import javax.swing.JPanel;
  */
 public final class DashboardFrame extends JFrame {
 
-    private final FeedControlPanel feedControlPanel;
-    private final IndicatorSettingsPanel indicatorSettingsPanel;
-    private final QuoteTablePanel quoteTablePanel;
-    private final StockChartPanel stockChartPanel;
-    private final IndicatorResultPanel indicatorResultPanel;
-    private final StatusBarPanel statusBarPanel;
+  private final FeedControlPanel feedControlPanel;
+  private final IndicatorSettingsPanel indicatorSettingsPanel;
+  private final QuoteTablePanel quoteTablePanel;
+  private final StockChartPanel stockChartPanel;
+  private final IndicatorResultPanel indicatorResultPanel;
+  private final StatusBarPanel statusBarPanel;
 
-    public DashboardFrame() {
-        super(UIConstants.APPLICATION_TITLE);
+  public DashboardFrame() {
+    super(UIConstants.APPLICATION_TITLE);
 
-        feedControlPanel = new FeedControlPanel();
-        indicatorSettingsPanel = new IndicatorSettingsPanel();
-        quoteTablePanel = new QuoteTablePanel();
-        stockChartPanel = new StockChartPanel();
-        indicatorResultPanel = new IndicatorResultPanel();
-        statusBarPanel = new StatusBarPanel();
+    feedControlPanel = new FeedControlPanel();
+    indicatorSettingsPanel = new IndicatorSettingsPanel();
+    quoteTablePanel = new QuoteTablePanel();
+    stockChartPanel = new StockChartPanel();
+    indicatorResultPanel = new IndicatorResultPanel();
+    statusBarPanel = new StatusBarPanel();
 
-        configureFrame();
-        assembleLayout();
-    }
+    configureFrame();
+    assembleLayout();
+  }
 
-    public FeedControlPanel getFeedControlPanel() {
-        return feedControlPanel;
-    }
+  public FeedControlPanel getFeedControlPanel() {
+    return feedControlPanel;
+  }
 
-    public IndicatorSettingsPanel getIndicatorSettingsPanel() {
-        return indicatorSettingsPanel;
-    }
+  public IndicatorSettingsPanel getIndicatorSettingsPanel() {
+    return indicatorSettingsPanel;
+  }
 
-    public StatusBarPanel getStatusBarPanel() {
-        return statusBarPanel;
-    }
+  public QuoteTablePanel getQuoteTablePanel() {
+    return quoteTablePanel;
+  }
 
-    private void configureFrame() {
-        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
-        setSize(UIConstants.INITIAL_WINDOW_SIZE);
-        setMinimumSize(UIConstants.MINIMUM_WINDOW_SIZE);
-        setLocationRelativeTo(null);
-        getContentPane().setBackground(UIConstants.PALE_GREY);
-        setLayout(new BorderLayout());
-    }
+  public StatusBarPanel getStatusBarPanel() {
+    return statusBarPanel;
+  }
 
-    private void assembleLayout() {
-        add(new HeaderPanel(), BorderLayout.NORTH);
-        add(createContentPanel(), BorderLayout.CENTER);
-        add(statusBarPanel, BorderLayout.SOUTH);
-    }
+  private void configureFrame() {
+    setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+    setSize(UIConstants.INITIAL_WINDOW_SIZE);
+    setMinimumSize(UIConstants.MINIMUM_WINDOW_SIZE);
+    setLocationRelativeTo(null);
+    getContentPane().setBackground(UIConstants.PALE_GREY);
+    setLayout(new BorderLayout());
+  }
 
-    private JPanel createContentPanel() {
-        JPanel contentPanel = new JPanel();
-        contentPanel.setBackground(UIConstants.PALE_GREY);
-        contentPanel.setBorder(javax.swing.BorderFactory.createEmptyBorder(
-                UIConstants.GAP_MEDIUM,
-                UIConstants.GAP_MEDIUM,
-                UIConstants.GAP_MEDIUM,
-                UIConstants.GAP_MEDIUM
-        ));
-        contentPanel.setLayout(new BoxLayout(contentPanel, BoxLayout.Y_AXIS));
+  private void assembleLayout() {
+    add(new HeaderPanel(), BorderLayout.NORTH);
+    add(createContentPanel(), BorderLayout.CENTER);
+    add(statusBarPanel, BorderLayout.SOUTH);
+  }
 
-        contentPanel.add(feedControlPanel);
-        contentPanel.add(javax.swing.Box.createVerticalStrut(UIConstants.GAP_MEDIUM));
-        contentPanel.add(indicatorSettingsPanel);
-        contentPanel.add(javax.swing.Box.createVerticalStrut(UIConstants.GAP_MEDIUM));
-        contentPanel.add(createMainSplitArea());
-        return contentPanel;
-    }
+  private JPanel createContentPanel() {
+    JPanel contentPanel = new JPanel();
+    contentPanel.setBackground(UIConstants.PALE_GREY);
+    contentPanel.setBorder(
+      javax.swing.BorderFactory.createEmptyBorder(
+        UIConstants.GAP_MEDIUM,
+        UIConstants.GAP_MEDIUM,
+        UIConstants.GAP_MEDIUM,
+        UIConstants.GAP_MEDIUM
+      )
+    );
+    contentPanel.setLayout(new BoxLayout(contentPanel, BoxLayout.Y_AXIS));
 
-    private JPanel createMainSplitArea() {
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setOpaque(false);
+    contentPanel.add(feedControlPanel);
+    contentPanel.add(
+      javax.swing.Box.createVerticalStrut(UIConstants.GAP_MEDIUM)
+    );
+    contentPanel.add(indicatorSettingsPanel);
+    contentPanel.add(
+      javax.swing.Box.createVerticalStrut(UIConstants.GAP_MEDIUM)
+    );
+    contentPanel.add(createMainSplitArea());
+    return contentPanel;
+  }
 
-        GridBagConstraints constraints = new GridBagConstraints();
-        constraints.gridy = 0;
-        constraints.fill = GridBagConstraints.BOTH;
-        constraints.insets = new Insets(0, 0, 0, UIConstants.GAP_MEDIUM);
-        constraints.weightx = 0.36;
-        constraints.weighty = 1.0;
-        panel.add(quoteTablePanel, constraints);
+  private JPanel createMainSplitArea() {
+    JPanel panel = new JPanel(new GridBagLayout());
+    panel.setOpaque(false);
 
-        constraints.gridx = 1;
-        constraints.insets = new Insets(0, 0, 0, 0);
-        constraints.weightx = 0.64;
-        panel.add(createRightPanel(), constraints);
-        return panel;
-    }
+    GridBagConstraints constraints = new GridBagConstraints();
+    constraints.gridy = 0;
+    constraints.fill = GridBagConstraints.BOTH;
+    constraints.insets = new Insets(0, 0, 0, UIConstants.GAP_MEDIUM);
+    constraints.weightx = 0.36;
+    constraints.weighty = 1.0;
+    panel.add(quoteTablePanel, constraints);
 
-    private JPanel createRightPanel() {
-        JPanel rightPanel = new JPanel();
-        rightPanel.setOpaque(false);
-        rightPanel.setLayout(new GridBagLayout());
+    constraints.gridx = 1;
+    constraints.insets = new Insets(0, 0, 0, 0);
+    constraints.weightx = 0.64;
+    panel.add(createRightPanel(), constraints);
+    return panel;
+  }
 
-        GridBagConstraints constraints = new GridBagConstraints();
-        constraints.gridx = 0;
-        constraints.fill = GridBagConstraints.BOTH;
-        constraints.weightx = 1.0;
-        constraints.gridy = 0;
-        constraints.weighty = 1.0;
-        constraints.insets = new Insets(0, 0, UIConstants.GAP_MEDIUM, 0);
-        rightPanel.add(stockChartPanel, constraints);
+  private JPanel createRightPanel() {
+    JPanel rightPanel = new JPanel();
+    rightPanel.setOpaque(false);
+    rightPanel.setLayout(new GridBagLayout());
 
-        constraints.gridy = 1;
-        constraints.weighty = 0.0;
-        constraints.insets = new Insets(0, 0, 0, 0);
-        rightPanel.add(indicatorResultPanel, constraints);
-        return rightPanel;
-    }
+    GridBagConstraints constraints = new GridBagConstraints();
+    constraints.gridx = 0;
+    constraints.fill = GridBagConstraints.BOTH;
+    constraints.weightx = 1.0;
+    constraints.gridy = 0;
+    constraints.weighty = 1.0;
+    constraints.insets = new Insets(0, 0, UIConstants.GAP_MEDIUM, 0);
+    rightPanel.add(stockChartPanel, constraints);
+
+    constraints.gridy = 1;
+    constraints.weighty = 0.0;
+    constraints.insets = new Insets(0, 0, 0, 0);
+    rightPanel.add(indicatorResultPanel, constraints);
+    return rightPanel;
+  }
 }

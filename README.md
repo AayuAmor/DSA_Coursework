@@ -10,10 +10,32 @@ MarketStream is a Java Swing desktop application foundation for a university Dat
 - FlatLaf
 - MVC-inspired package separation
 - Custom Swing rendering for the static chart preview
+- JUnit 5 for unit testing
 
-## Current Status: Phase 1
+## Current Status
 
-Phase 1 implements the static application shell and professional monochromatic dashboard GUI only. The interface is intentionally prepared for later data structures, algorithms, and multithreading work without implementing those behaviours yet.
+### Phase 1: Static GUI Foundation
+
+Phase 1 implemented the static application shell and professional monochromatic dashboard GUI. The interface provides the main dashboard layout, controls, quote table, static chart preview, result cards, feed statistics, and status bar.
+
+### Phase 2: Stock Data Foundation
+
+Phase 2 introduces a synchronous, testable stock-data pipeline without multithreading:
+
+1. The user clicks **Generate Test Quote**.
+2. `DashboardController` handles the button action on the Swing Event Dispatch Thread.
+3. `StockPriceGenerator` creates one simulated `StockQuote`.
+4. `QuoteTablePanel` displays the quote.
+5. `FeedStatisticsPanel` increments the received quote count.
+6. `StatusBarPanel` reports the generated quote while the application remains Idle.
+
+`StockQuote` now represents one immutable market update with validated timestamp, symbol, latest price, and previous price. It derives price and percentage changes from those values.
+
+`StockPriceGenerator` simulates small market movements for AAPL, GOOG, and MSFT. It maintains the latest price for each supported symbol and accepts an injectable `Random` instance for deterministic unit tests.
+
+The quote table now starts empty and accepts real `StockQuote` objects. The temporary **Generate Test Quote** button verifies the Phase 2 pipeline and is expected to be removed or replaced when Phase 3 introduces a producer thread.
+
+All Phase 2 actions still run synchronously on the Swing Event Dispatch Thread. No producer-consumer threading exists yet.
 
 ## How to Run
 
@@ -33,29 +55,32 @@ com.marketstream.Main
 - Main application entry point with FlatLaf setup
 - `DashboardFrame` main window
 - Header panel with application branding and static system-ready status
-- Data feed controls card
+- Data feed controls card with a temporary Phase 2 test quote button
 - Indicator settings card
-- Live market quotes table with removable preview data
+- Live market quote table backed by `StockQuote` display methods
 - Static custom-rendered price and indicator chart preview
 - Indicator result summary boxes
-- Static feed statistics display
+- Feed statistics display with update methods
 - Status bar
-- Placeholder model classes:
+- Model classes:
   - `StockQuote`
   - `IndicatorResult`
   - `AppStatus`
+- Service class:
+  - `StockPriceGenerator`
 - Utility classes for constants, component styling, and basic input parsing
-- Empty service and concurrency packages reserved for later phases
+- Empty concurrency package reserved for later phases
 
-## Deliberately Excluded from Phase 1
+## Deliberately Excluded from Phase 2
 
 The following are not implemented in this phase:
 
 - Producer or consumer threads
 - `ArrayBlockingQueue` feed processing
 - `ExecutorService`
+- Continuous quote generation
+- `Thread.sleep()` or timers for fake live feeds
 - `SwingWorker` calculations
-- Stock quote generation
 - Live chart updates
 - Historical data storage
 - SMA and EMA algorithms
@@ -66,4 +91,11 @@ The following are not implemented in this phase:
 
 ## Planned Next Phase
 
-The next phase can introduce controlled data feed simulation and queue-based processing while keeping business logic outside the Swing component classes.
+Phase 3 will introduce the producer-consumer foundation, including:
+
+- `ArrayBlockingQueue`
+- Producer thread
+- Continuous quote generation
+- Dynamic speed control
+
+These behaviours are planned only and are not complete in the current phase.
