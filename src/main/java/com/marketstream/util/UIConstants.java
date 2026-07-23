@@ -15,6 +15,9 @@ public final class UIConstants {
     "MarketStream - Real-Time Financial Market Dashboard";
   public static final int QUEUE_CAPACITY = 100;
   public static final int MAX_QUOTE_TABLE_ROWS = 500;
+  public static final int MIN_FEED_DELAY_MS = 100;
+  public static final int MAX_FEED_DELAY_MS = 3000;
+  public static final int DEFAULT_FEED_DELAY_MS = 800;
 
   public static final Color BLACK = Color.decode("#111111");
   public static final Color CHARCOAL = Color.decode("#1C1C1C");

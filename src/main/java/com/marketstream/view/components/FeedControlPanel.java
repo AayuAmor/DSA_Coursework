@@ -15,17 +15,16 @@ import javax.swing.JSlider;
 import javax.swing.plaf.basic.BasicSliderUI;
 
 /**
- * Static data feed control card for the dashboard.
+ * Data feed control card for starting, stopping and tuning producer speed.
  */
 public final class FeedControlPanel extends JPanel {
 
-  public static final int MIN_DELAY_MS = 100;
-  public static final int MAX_DELAY_MS = 3000;
-  public static final int DEFAULT_DELAY_MS = 800;
+  public static final int MIN_DELAY_MS = UIConstants.MIN_FEED_DELAY_MS;
+  public static final int MAX_DELAY_MS = UIConstants.MAX_FEED_DELAY_MS;
+  public static final int DEFAULT_DELAY_MS = UIConstants.DEFAULT_FEED_DELAY_MS;
 
   private final JButton startFeedButton;
   private final JButton stopFeedButton;
-  private final JButton generateTestQuoteButton;
   private final JSlider speedSlider;
   private final JLabel delayLabel;
 
@@ -35,9 +34,6 @@ public final class FeedControlPanel extends JPanel {
 
     startFeedButton = ComponentFactory.createPrimaryButton("Start Feed");
     stopFeedButton = ComponentFactory.createSecondaryButton("Stop Feed");
-    generateTestQuoteButton = ComponentFactory.createDarkButton(
-      "Generate Test Quote"
-    );
     speedSlider = createSpeedSlider();
     delayLabel = new JLabel("Delay: 800 ms");
     delayLabel.setFont(UIConstants.BODY_BOLD_FONT);
@@ -52,6 +48,7 @@ public final class FeedControlPanel extends JPanel {
     setLayout(new BorderLayout());
     setOpaque(false);
     add(card, BorderLayout.CENTER);
+    setFeedRunning(false);
   }
 
   public JButton getStartFeedButton() {
@@ -62,23 +59,21 @@ public final class FeedControlPanel extends JPanel {
     return stopFeedButton;
   }
 
-  /**
-   * Returns the temporary Phase 2 verification control. This button generates one
-   * synchronous test quote and will be removed or replaced when the producer
-   * thread is implemented in Phase 3.
-   *
-   * @return temporary test quote button
-   */
-  public JButton getGenerateTestQuoteButton() {
-    return generateTestQuoteButton;
-  }
-
   public JSlider getSpeedSlider() {
     return speedSlider;
   }
 
+  public int getSelectedDelayMillis() {
+    return speedSlider.getValue();
+  }
+
   public void setDelayText(final int delayMillis) {
     delayLabel.setText("Delay: " + delayMillis + " ms");
+  }
+
+  public void setFeedRunning(final boolean running) {
+    startFeedButton.setEnabled(!running);
+    stopFeedButton.setEnabled(running);
   }
 
   private JPanel createControlsPanel() {
@@ -88,7 +83,6 @@ public final class FeedControlPanel extends JPanel {
     panel.setOpaque(false);
     panel.add(startFeedButton);
     panel.add(stopFeedButton);
-    panel.add(generateTestQuoteButton);
     panel.add(ComponentFactory.createFormLabel("Update Speed"));
     panel.add(speedSlider);
     panel.add(delayLabel);

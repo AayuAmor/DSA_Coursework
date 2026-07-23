@@ -1,4 +1,4 @@
 /**
- * Concurrency layer placeholder for future MarketStream coursework phases.
+ * Phase 3 concurrency components for bounded quote buffering and producer lifecycle management.
  */
 package com.marketstream.concurrency;

@@ -11,6 +11,7 @@ MarketStream is a Java Swing desktop application foundation for a university Dat
 - MVC-inspired package separation
 - Custom Swing rendering for the static chart preview
 - JUnit 5 for unit testing
+- `ArrayBlockingQueue` for bounded producer backpressure
 
 ## Current Status
 
@@ -20,22 +21,38 @@ Phase 1 implemented the static application shell and professional monochromatic 
 
 ### Phase 2: Stock Data Foundation
 
-Phase 2 introduces a synchronous, testable stock-data pipeline without multithreading:
+Phase 2 introduced the immutable `StockQuote` model, the testable `StockPriceGenerator` service, and a synchronous quote-table display pipeline used to verify generated quote data.
 
-1. The user clicks **Generate Test Quote**.
-2. `DashboardController` handles the button action on the Swing Event Dispatch Thread.
-3. `StockPriceGenerator` creates one simulated `StockQuote`.
-4. `QuoteTablePanel` displays the quote.
-5. `FeedStatisticsPanel` increments the received quote count.
-6. `StatusBarPanel` reports the generated quote while the application remains Idle.
+### Phase 3: Producer and Bounded Queue
 
-`StockQuote` now represents one immutable market update with validated timestamp, symbol, latest price, and previous price. It derives price and percentage changes from those values.
+Phase 3 introduces the first multithreaded component: a dedicated producer thread and a bounded thread-safe quote queue.
 
-`StockPriceGenerator` simulates small market movements for AAPL, GOOG, and MSFT. It maintains the latest price for each supported symbol and accepts an injectable `Random` instance for deterministic unit tests.
+Current Phase 3 workflow:
 
-The quote table now starts empty and accepts real `StockQuote` objects. The temporary **Generate Test Quote** button verifies the Phase 2 pipeline and is expected to be removed or replaced when Phase 3 introduces a producer thread.
+```text
+Start Feed
+    ↓
+Producer Thread
+    ↓
+StockPriceGenerator
+    ↓
+StockQuote
+    ↓
+ArrayBlockingQueue
+```
 
-All Phase 2 actions still run synchronously on the Swing Event Dispatch Thread. No producer-consumer threading exists yet.
+Implemented Phase 3 behaviour:
+
+- **Start Feed** launches one dedicated `MarketStream-Producer` thread.
+- `StockDataProducer` continuously creates `StockQuote` objects.
+- `QuoteQueueManager` wraps an `ArrayBlockingQueue<StockQuote>`.
+- Queue capacity is bounded to prevent uncontrolled memory growth.
+- `queue.put()` creates backpressure when the queue is full.
+- The speed slider safely changes the producer delay without restarting the producer.
+- Producer callbacks are marshalled to the Swing Event Dispatch Thread before updating GUI state.
+- **Stop Feed** uses cooperative shutdown and thread interruption.
+- The queue may fill to `100 / 100` because there is intentionally no consumer yet.
+- The quote table remains empty in Phase 3 because queued quotes are not consumed until Phase 4.
 
 ## How to Run
 
@@ -55,47 +72,49 @@ com.marketstream.Main
 - Main application entry point with FlatLaf setup
 - `DashboardFrame` main window
 - Header panel with application branding and static system-ready status
-- Data feed controls card with a temporary Phase 2 test quote button
+- Data feed controls card with Start/Stop lifecycle controls
 - Indicator settings card
-- Live market quote table backed by `StockQuote` display methods
+- Live market quote table, intentionally empty during Phase 3
 - Static custom-rendered price and indicator chart preview
 - Indicator result summary boxes
-- Feed statistics display with update methods
-- Status bar
+- Feed statistics display with queue usage updates
+- Mutable status bar for application, producer, consumer and queue states
 - Model classes:
   - `StockQuote`
   - `IndicatorResult`
   - `AppStatus`
 - Service class:
   - `StockPriceGenerator`
+- Concurrency classes:
+  - `QuoteQueueManager`
+  - `StockDataProducer`
+  - `ProducerListener`
 - Utility classes for constants, component styling, and basic input parsing
-- Empty concurrency package reserved for later phases
 
-## Deliberately Excluded from Phase 2
+## Deliberately Excluded from Phase 3
 
 The following are not implemented in this phase:
 
-- Producer or consumer threads
-- `ArrayBlockingQueue` feed processing
-- `ExecutorService`
-- Continuous quote generation
-- `Thread.sleep()` or timers for fake live feeds
-- `SwingWorker` calculations
-- Live chart updates
+- Consumer thread
+- `queue.take()` processing loop
+- Quote-table updates from queued data
 - Historical data storage
 - SMA and EMA algorithms
+- Indicator thread pool
+- `SwingWorker`
+- Dynamic graph data
+- Complete input validation behaviour
+- Thread monitor
 - Database logic
-- Graceful shutdown handling
-- Thread monitoring
-- Complete validation behaviour
+- Network stock API integration
 
 ## Planned Next Phase
 
-Phase 3 will introduce the producer-consumer foundation, including:
+Phase 4 will implement:
 
-- `ArrayBlockingQueue`
-- Producer thread
-- Continuous quote generation
-- Dynamic speed control
+- Consumer thread
+- `queue.take()` usage
+- Historical storage
+- Safe quote-table updates through the Swing Event Dispatch Thread
 
 These behaviours are planned only and are not complete in the current phase.
