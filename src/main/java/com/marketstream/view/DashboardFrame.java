@@ -58,6 +58,10 @@ public final class DashboardFrame extends JFrame {
     return indicatorResultPanel;
   }
 
+  public StockChartPanel getStockChartPanel() {
+    return stockChartPanel;
+  }
+
   public StatusBarPanel getStatusBarPanel() {
     return statusBarPanel;
   }

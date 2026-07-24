@@ -9,7 +9,7 @@ MarketStream is a Java Swing desktop application foundation for a university Dat
 - Maven
 - FlatLaf
 - MVC-inspired package separation
-- Custom Swing rendering for the static chart preview
+- Custom Swing chart rendering
 - JUnit 5 for unit testing
 - `ArrayBlockingQueue` for bounded producer-consumer transport
 - `ExecutorService` for background indicator calculations
@@ -30,59 +30,54 @@ Phase 3 introduced `QuoteQueueManager`, `StockDataProducer`, continuous quote pr
 
 ### Phase 4: Consumer Thread and EDT-Safe Updates
 
-Phase 4 completed the basic producer-consumer pipeline. The consumer removes quotes with `queue.take()`, stores them in `HistoricalDataStore`, and the controller updates Swing components safely on the EDT.
+Phase 4 completed the producer-consumer pipeline. The consumer removes quotes with `queue.take()`, stores them in `HistoricalDataStore`, and the controller updates Swing components safely on the EDT.
 
 ### Phase 5: SMA and EMA Algorithm Foundation
 
-Phase 5 added stateless SMA/EMA calculations, immutable `IndicatorResult` output, validation, and a synchronous result display for algorithm verification.
+Phase 5 added stateless SMA/EMA calculations, immutable `IndicatorResult` output, validation, and result display.
 
 ### Phase 6: Background Indicator Thread Pool
 
-Phase 6 moves indicator calculation off the Swing EDT and into a configurable background worker pool:
+Phase 6 moved indicator calculation off the Swing EDT and into a configurable worker pool with staged progress and cancellation.
+
+### Phase 7: Dynamic Price and Indicator Chart
+
+Phase 7 replaces static preview chart values with real calculated data from `IndicatorResult`:
 
 ```text
-Calculate button
-    ↓
-Swing EDT validation
-    ↓
-Historical price snapshot
-    ↓
-ExecutorService
-    ↓
 Indicator Worker Thread
     ↓
 IndicatorResult
     ↓
 SwingUtilities.invokeLater
     ↓
-Swing EDT result display
+Swing EDT
+    ↓
+StockChartPanel.displayResult
+    ↓
+repaint
+    ↓
+paintComponent
 ```
 
-Cancellation workflow:
+Implemented Phase 7 behaviour:
 
-```text
-Cancel button
-    ↓
-Future.cancel(true)
-    ↓
-Worker interruption
-    ↓
-EDT resets controls
-```
+- Static preview arrays were removed from `StockChartPanel`.
+- The chart receives real Price, SMA and EMA values from `IndicatorResult`.
+- Only the latest 60 aligned values are displayed.
+- Dynamic Y-axis scaling includes all finite visible Price, SMA and EMA values.
+- `Double.NaN` indicator values are skipped and never drawn as zero.
+- SMA/EMA line paths are segmented across unavailable values.
+- The latest price is shown with a red marker and label.
+- The graph surface remains white.
+- Result delivery and repaint happen on the Swing EDT.
+- Indicator calculations remain on background indicator worker threads.
 
-Implemented Phase 6 behaviour:
+Chart update timing:
 
-- The EDT validates symbol, period and worker count.
-- `HistoricalDataStore` supplies a defensive price snapshot before task submission.
-- `IndicatorExecutorManager` owns a fixed-size `ThreadPoolExecutor`.
-- `IndicatorTask` calculates SMA and EMA on a worker thread.
-- Progress is reported in meaningful stages: 5%, 15%, 50%, 85%, 100%.
-- Progress/result/cancel/error callbacks are marshalled back to the EDT.
-- `Future.cancel(true)` enables cooperative cancellation.
-- One active GUI indicator calculation is allowed at a time.
-- Worker-count input configures the pool size from 1 to 8 workers.
-- The worker pool supports future concurrent indicator tasks, but a single SMA/EMA calculation remains sequential.
-- Window close cancels active indicator work and shuts down indicator workers.
+- The chart refreshes after an explicit indicator calculation completes.
+- It does not recalculate continuously for every new quote.
+- Newer feed data appears after the next calculation.
 
 ## Queue vs Historical Storage
 
@@ -118,12 +113,11 @@ com.marketstream.Main
 
 - Main application entry point with FlatLaf setup
 - `DashboardFrame` main window
-- Header panel with application branding and static system-ready status
-- Data feed controls card with Start/Stop lifecycle controls
-- Indicator settings card with worker-count configuration and cancellation
-- Indicator result summary panel showing calculated values
+- Data feed controls with Start/Stop lifecycle controls
+- Indicator settings with worker-count configuration and cancellation
+- Indicator result summary panel
+- Dynamic custom Price/SMA/EMA chart
 - Live market quote table updated by consumed queue data
-- Static custom-rendered chart preview
 - Feed statistics display with queue usage updates
 - Mutable status bar for application, producer, consumer and queue states
 - Model classes:
@@ -138,25 +132,35 @@ com.marketstream.Main
   - `QuoteQueueManager`
   - `StockDataProducer`
   - `StockDataConsumer`
-  - `ProducerListener`
-  - `ConsumerListener`
   - `IndicatorExecutorManager`
   - `IndicatorTask`
-  - `IndicatorTaskListener`
-- Utility classes for constants, component styling, and input parsing
+- Chart helper:
+  - `ChartDataMapper`
 
-## Deliberately Excluded from Phase 6
+## Deliberately Excluded from Phase 7
 
 The following are not implemented in this phase:
 
-- Dynamic chart data
-- Live price chart updates
-- SMA chart overlay
-- EMA chart overlay
+- Continuous automatic indicator recalculation
+- Live price-only chart updates
 - Thread monitor dialog
 - Database logic
 - External stock API
-- Graph export
-- Report generation
+- Chart image export
+- CSV export
+- PDF report generation
+- Multiple chart tabs
+- Candlestick charts
+- Zoom and pan framework
+- External chart dependency
 
-The chart still uses preview data. Dynamic Price, SMA and EMA chart integration belongs to a later phase.
+## Planned Next Phase
+
+A later phase may focus on:
+
+- Complete validation and error polish
+- Application/thread monitor
+- Advanced status monitoring
+- Final testing and documentation
+
+These behaviours are planned only and are not complete in the current phase.

@@ -573,6 +573,7 @@ public final class DashboardController {
       return;
     }
     dashboardFrame.getIndicatorResultPanel().displayResult(result);
+    dashboardFrame.getStockChartPanel().displayResult(result);
     dashboardFrame.getIndicatorSettingsPanel().setProgress(100);
     restoreIndicatorControls();
     dashboardFrame
@@ -581,7 +582,11 @@ public final class DashboardController {
     dashboardFrame
       .getStatusBarPanel()
       .setMessage(
-        "Indicator calculation completed using a pool configured with " +
+        "Calculated and charted SMA and EMA for " +
+          result.getSymbol() +
+          " using period " +
+          result.getPeriod() +
+          ". Pool configured with " +
           workerCount +
           " workers."
       );
