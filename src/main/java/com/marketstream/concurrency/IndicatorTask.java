@@ -65,6 +65,7 @@ public final class IndicatorTask implements Callable<IndicatorResult> {
       simulateStageWork();
       checkCancelled();
 
+      long startNanos = System.nanoTime();
       List<Double> smaValues = IndicatorEngine.calculateSma(
         priceSnapshot,
         period
@@ -81,7 +82,6 @@ public final class IndicatorTask implements Callable<IndicatorResult> {
       simulateStageWork();
       checkCancelled();
 
-      long startNanos = System.nanoTime();
       IndicatorResult result = new IndicatorResult(
         symbol,
         period,

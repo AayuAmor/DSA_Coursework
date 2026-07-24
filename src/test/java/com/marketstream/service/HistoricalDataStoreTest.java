@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class HistoricalDataStoreTest {
@@ -121,6 +122,70 @@ class HistoricalDataStoreTest {
     executorService.shutdown();
     assertTrue(executorService.awaitTermination(2, TimeUnit.SECONDS));
     assertEquals(taskCount, store.getQuoteCount("AAPL"));
+  }
+
+  @Test
+  void concurrentReadersAndWritersKeepSnapshotsSafeAndRetentionBounded()
+    throws InterruptedException {
+    HistoricalDataStore store = new HistoricalDataStore(150);
+    int writerTasks = 300;
+    int readerTasks = 80;
+    CountDownLatch startLatch = new CountDownLatch(1);
+    ExecutorService executorService = Executors.newFixedThreadPool(8);
+    AtomicReference<Throwable> failure = new AtomicReference<>();
+
+    try {
+      for (int index = 0; index < writerTasks; index++) {
+        final int quoteIndex = index;
+        executorService.submit(() -> {
+          try {
+            startLatch.await(1, TimeUnit.SECONDS);
+            String symbol =
+              quoteIndex % 3 == 0
+                ? "AAPL"
+                : quoteIndex % 3 == 1
+                  ? "GOOG"
+                  : "MSFT";
+            store.addQuote(quote(symbol, 100.0 + quoteIndex));
+          } catch (Throwable error) {
+            failure.compareAndSet(null, error);
+            Thread.currentThread().interrupt();
+          }
+        });
+      }
+      for (int index = 0; index < readerTasks; index++) {
+        executorService.submit(() -> {
+          try {
+            startLatch.await(1, TimeUnit.SECONDS);
+            for (String symbol : store.getAvailableSymbols()) {
+              List<Double> prices = store.getPriceSnapshot(symbol);
+              assertTrue(prices.size() <= 150);
+              assertTrue(prices.stream().allMatch(price -> price > 0.0));
+              assertThrows(UnsupportedOperationException.class, () ->
+                prices.add(1.0)
+              );
+            }
+          } catch (Throwable error) {
+            failure.compareAndSet(null, error);
+            Thread.currentThread().interrupt();
+          }
+        });
+      }
+
+      startLatch.countDown();
+      executorService.shutdown();
+      assertTrue(executorService.awaitTermination(5, TimeUnit.SECONDS));
+    } finally {
+      executorService.shutdownNow();
+    }
+
+    assertEquals(null, failure.get());
+    assertTrue(store.getQuoteCount("AAPL") > 0);
+    assertTrue(store.getQuoteCount("GOOG") > 0);
+    assertTrue(store.getQuoteCount("MSFT") > 0);
+    assertTrue(store.getQuoteCount("AAPL") <= 150);
+    assertTrue(store.getQuoteCount("GOOG") <= 150);
+    assertTrue(store.getQuoteCount("MSFT") <= 150);
   }
 
   @Test

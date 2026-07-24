@@ -636,7 +636,11 @@ public final class DashboardController {
   }
 
   private void restoreIndicatorControls() {
-    dashboardFrame.getIndicatorSettingsPanel().setCalculationRunning(false);
+    if (shuttingDown) {
+      dashboardFrame.getIndicatorSettingsPanel().setControlsEnabled(false);
+    } else {
+      dashboardFrame.getIndicatorSettingsPanel().setCalculationRunning(false);
+    }
     currentIndicatorFuture = null;
     activeCalculationId = 0L;
   }
@@ -770,11 +774,12 @@ public final class DashboardController {
     if (status == null) {
       return;
     }
-    if (shouldApplyStatus(status, message)) {
+    boolean statusApplied = shouldApplyStatus(status, message);
+    if (statusApplied) {
       currentStatus = status;
       dashboardFrame.getStatusBarPanel().setApplicationStatus(status);
     }
-    if (message != null && !message.isBlank()) {
+    if (statusApplied && message != null && !message.isBlank()) {
       dashboardFrame.getStatusBarPanel().setMessage(message);
     }
   }

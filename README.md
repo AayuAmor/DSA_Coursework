@@ -1,206 +1,312 @@
 # MarketStream
 
-MarketStream is a Java Swing desktop application foundation for a university Data Structures, Algorithms and Multithreading coursework project. The final application is intended to become a real-time financial market dashboard, developed incrementally across coursework phases.
+## 1. Project Overview
 
-## Technology Stack
+MarketStream is a Java 17 Swing coursework application demonstrating a real-time financial market dashboard built with producer-consumer concurrency, background indicator calculation, dynamic custom chart rendering, validation, monitoring and graceful shutdown.
 
-- Java 17+
+The application uses hypothetical stock quotes for supported symbols and calculates Simple Moving Average (SMA) and Exponential Moving Average (EMA) values from retained in-memory history.
+
+## 2. Coursework Problem
+
+The project addresses a multithreaded desktop-dashboard problem requiring:
+
+- a responsive Java Swing GUI,
+- a dedicated producer thread for generated market data,
+- a bounded thread-safe queue,
+- a dedicated consumer thread,
+- safe Swing EDT updates,
+- historical data retention,
+- background financial indicator calculation,
+- thread-pool management,
+- progress, cancellation, monitoring and graceful shutdown.
+
+## 3. Features
+
+- Professional black, white and grey Swing dashboard.
+- Start/Stop controls for the quote feed.
+- Adjustable quote-generation delay.
+- Bounded `ArrayBlockingQueue` with backpressure.
+- Live quote table with formatted prices and changes.
+- Thread-safe retained historical data per symbol.
+- O(n) SMA and EMA algorithms.
+- Configurable background indicator executor.
+- Progress reporting and `Future` cancellation.
+- Dynamic custom chart for Price, SMA and EMA.
+- Latest-price marker and automatic chart scaling.
+- Input validation with subtle field highlighting.
+- Queue-pressure display.
+- Non-modal thread monitor dialog.
+- Graceful shutdown of producer, consumer, indicator executor and monitor timer.
+
+## 4. Technology Stack
+
+- Java 17
 - Java Swing
 - Maven
 - FlatLaf
+- JUnit 5
+- `ArrayBlockingQueue`
+- `ThreadPoolExecutor`
 - MVC-inspired package separation
-- Custom Swing chart rendering
-- JUnit 5 for unit testing
-- `ArrayBlockingQueue` for bounded producer-consumer transport
-- `ExecutorService` for background indicator calculations
+- Custom Swing painting
 
-## Current Status
+## 5. Architecture
 
-### Phase 1: Static GUI Foundation
+The controller coordinates Swing components and concurrency services. Background services do not access Swing directly; they report events to `DashboardController`, which marshals UI updates onto the Swing EDT.
 
-Phase 1 implemented the static application shell and professional monochromatic dashboard GUI.
+See `docs/ARCHITECTURE.md` for diagrams covering the main runtime architecture, quote flow, indicator flow and shutdown flow.
 
-### Phase 2: Stock Data Foundation
+## 6. Thread Responsibilities
 
-Phase 2 introduced the immutable `StockQuote` model, the testable `StockPriceGenerator` service, and real quote table formatting support.
+| Thread | Responsibility |
+|---|---|
+| Swing EDT | Handles UI events, component mutation, painting and monitor timer events. |
+| `MarketStream-Producer` | Generates stock quotes and inserts them into the queue. |
+| `MarketStream-Consumer` | Removes quotes from the queue and stores history. |
+| `MarketStream-Indicator-*` | Runs background SMA/EMA tasks. |
+| `MarketStream-Shutdown` | Performs bounded service termination waits during window close. |
 
-### Phase 3: Producer and Bounded Queue
-
-Phase 3 introduced `QuoteQueueManager`, `StockDataProducer`, continuous quote production, dynamic producer delay, and safe producer lifecycle controls.
-
-### Phase 4: Consumer Thread and EDT-Safe Updates
-
-Phase 4 completed the producer-consumer pipeline. The consumer removes quotes with `queue.take()`, stores them in `HistoricalDataStore`, and the controller updates Swing components safely on the EDT.
-
-### Phase 5: SMA and EMA Algorithm Foundation
-
-Phase 5 added stateless SMA/EMA calculations, immutable `IndicatorResult` output, validation, and result display.
-
-### Phase 6: Background Indicator Thread Pool
-
-Phase 6 moved indicator calculation off the Swing EDT and into a configurable worker pool with staged progress and cancellation.
-
-### Phase 7: Dynamic Price and Indicator Chart
-
-Phase 7 replaced static preview chart values with real calculated data from `IndicatorResult`:
+## 7. Runtime Workflow
 
 ```text
-Indicator Worker Thread
+Start Feed
     ↓
-IndicatorResult
+StockDataProducer generates quotes
     ↓
-SwingUtilities.invokeLater
+QuoteQueueManager stores bounded queue items
     ↓
-Swing EDT
+StockDataConsumer takes quotes
     ↓
-StockChartPanel.displayResult
+HistoricalDataStore retains history
     ↓
-repaint
-    ↓
-paintComponent
+Swing EDT updates table and statistics
 ```
 
-Implemented Phase 7 behaviour:
+Indicator workflow:
 
-- Static preview arrays were removed from `StockChartPanel`.
-- The chart receives real Price, SMA and EMA values from `IndicatorResult`.
-- Only the latest 60 aligned values are displayed.
-- Dynamic Y-axis scaling includes all finite visible Price, SMA and EMA values.
-- `Double.NaN` indicator values are skipped and never drawn as zero.
-- SMA/EMA line paths are segmented across unavailable values.
-- The latest price is shown with a red marker and label.
-- The graph surface remains white.
-- Result delivery and repaint happen on the Swing EDT.
-- Indicator calculations remain on background indicator worker threads.
+```text
+Calculate Indicators
+    ↓
+Swing EDT validates input
+    ↓
+HistoricalDataStore returns defensive price snapshot
+    ↓
+IndicatorExecutorManager runs IndicatorTask
+    ↓
+IndicatorEngine calculates SMA and EMA
+    ↓
+IndicatorResult returned
+    ↓
+Swing EDT updates result panel and chart
+```
 
-Chart update timing:
+## 8. Producer-Consumer Design
 
-- The chart refreshes after an explicit indicator calculation completes.
-- It does not recalculate continuously for every new quote.
-- Newer feed data appears after the next calculation.
+`StockDataProducer` uses `StockPriceGenerator` to generate hypothetical quotes for AAPL, GOOG and MSFT. Quotes are placed into `QuoteQueueManager`, which wraps an `ArrayBlockingQueue`.
 
-## Queue vs Historical Storage
+`StockDataConsumer` removes quotes with `take()`, stores them in `HistoricalDataStore`, and notifies the controller. Producer and consumer lifecycle methods are cooperative and interrupt blocking operations during shutdown.
 
-Queue:
+## 9. Historical Data Design
 
-- Temporary transport between producer and consumer
-- Bounded with `ArrayBlockingQueue`
-- Items are removed by the consumer using `take()`
-- Prevents uncontrolled memory growth and provides backpressure
+`HistoricalDataStore` is separate from the queue. The queue is temporary transport; history is retained after consumption for indicator calculations.
 
-HistoricalDataStore:
+The store:
 
-- Retained stock quote history after consumption
-- Thread-safe storage grouped by symbol
-- Returns defensive snapshots
-- Intended as input for SMA and EMA calculations
-- Uses a per-symbol retention limit to avoid unlimited in-memory growth
+- groups quotes by supported symbol,
+- uses `ReentrantReadWriteLock`,
+- returns defensive unmodifiable snapshots,
+- enforces a per-symbol retention limit from `UIConstants.MAX_HISTORICAL_QUOTES_PER_SYMBOL`.
 
-## How to Run
+## 10. SMA Algorithm
+
+`IndicatorEngine.calculateSma(List<Double>, int)` uses a sliding window:
+
+- one running sum,
+- add newest price,
+- subtract price leaving the window,
+- divide by period after a full window exists.
+
+Leading unavailable positions are `Double.NaN`.
+
+Complexity:
+
+- Time: O(n)
+- Auxiliary calculation space: O(1), excluding the returned list
+
+## 11. EMA Algorithm
+
+`IndicatorEngine.calculateEma(List<Double>, int)` uses:
+
+```text
+multiplier = 2.0 / (period + 1.0)
+```
+
+The first EMA value is initialized from the SMA of the first complete period. Later values use the recursive EMA formula. Leading unavailable positions are `Double.NaN`.
+
+Complexity:
+
+- Time: O(n)
+- Auxiliary calculation space: O(1), excluding the returned list
+
+## 12. Indicator Executor
+
+`IndicatorExecutorManager` owns a configurable fixed-size `ThreadPoolExecutor`. Worker threads are named with the `MarketStream-Indicator-` prefix.
+
+The configured worker count controls pool capacity for concurrent indicator tasks. A single SMA/EMA calculation is sequential and does not claim to use every worker in the pool.
+
+`IndicatorTask` implements `Callable<IndicatorResult>`, reports staged progress and supports cooperative cancellation.
+
+## 13. Swing EDT Safety
+
+Swing components are updated only from:
+
+- Swing event handlers,
+- Swing `Timer` events,
+- methods invoked through `SwingUtilities.invokeLater`,
+- view methods already called on the EDT.
+
+Producer, consumer and indicator worker classes do not import or mutate Swing components.
+
+## 14. Dynamic Chart
+
+`StockChartPanel` renders real data from `IndicatorResult`:
+
+- Price line,
+- SMA line,
+- EMA line,
+- latest-price marker,
+- dynamic Y-axis scaling,
+- latest 60 aligned points,
+- NaN-safe indicator segments.
+
+The chart refreshes after an explicit indicator calculation. It does not continuously recalculate indicators for every new quote.
+
+## 15. Validation and Error Handling
+
+`InputValidator` validates numeric fields and produces natural-language messages. `IndicatorSettingsPanel` highlights invalid fields with subtle red styling and tooltips.
+
+`ErrorMessageMapper` maps expected exceptions to safe GUI messages and avoids exposing stack traces or raw exception class names to the user.
+
+## 16. Thread Monitor
+
+`ThreadMonitorDialog` is a non-modal Swing dialog available from `View → Thread Monitor`.
+
+It displays:
+
+- Swing EDT responsibility,
+- producer state,
+- consumer state,
+- queue usage,
+- indicator executor pool statistics,
+- current indicator task state,
+- historical quote count,
+- completed indicator task count.
+
+The dialog receives immutable `ThreadMonitorSnapshot` values from the controller and refreshes with a Swing `Timer` only while visible.
+
+## 17. Graceful Shutdown
+
+Window close triggers a safe shutdown path:
+
+1. status changes to `SHUTTING_DOWN`,
+2. action controls are disabled,
+3. thread monitor dialog/timer is disposed,
+4. producer and consumer are stopped,
+5. active indicator task is cancelled,
+6. indicator executor is shut down,
+7. bounded termination waits run on `MarketStream-Shutdown`,
+8. the frame is disposed on the Swing EDT.
+
+No production code uses `Thread.stop()`.
+
+## 18. Project Structure
+
+```text
+src/main/java/com/marketstream/
+    Main.java
+    concurrency/       producer, consumer, queue, indicator task and executor
+    controller/        dashboard coordination and EDT-safe delivery
+    model/             immutable domain and monitoring models
+    service/           stock generation, historical storage, indicators
+    util/              constants, validation, component helpers, error messages
+    view/              main frame and thread monitor dialog
+    view/chart/        chart data mapping helpers
+    view/components/   Swing dashboard panels
+
+src/test/java/com/marketstream/
+    concurrency/       lifecycle, pipeline, executor and stress tests
+    model/             immutable model validation tests
+    service/           algorithm and history tests
+    util/              validation tests
+    view/              Swing dialog/component tests
+    view/chart/        chart mapping tests
+```
+
+## 19. How to Run
+
+Build the project:
 
 ```bash
 mvn clean package
+```
+
+Launch the GUI:
+
+```bash
 mvn exec:java
 ```
 
-If the Maven Exec Plugin is not configured in your environment, launch the compiled main class from your IDE:
+Main class:
 
 ```text
 com.marketstream.Main
 ```
 
-## Implemented Components
+The generated standard Maven JAR is located under `target/`. It is not configured as a standalone shaded executable JAR.
 
-- Main application entry point with FlatLaf setup
-- `DashboardFrame` main window
-- `ThreadMonitorDialog` runtime monitor
-- Data feed controls with Start/Stop lifecycle controls
-- Indicator settings with worker-count configuration and cancellation
-- Indicator result summary panel
-- Dynamic custom Price/SMA/EMA chart
-- Live market quote table updated by consumed queue data
-- Feed statistics display with queue usage updates
-- Mutable status bar for application, producer, consumer and queue states
-- Model classes:
-  - `StockQuote`
-  - `IndicatorResult`
-  - `AppStatus`
-  - `ThreadMonitorSnapshot`
-- Service classes:
-  - `StockPriceGenerator`
-  - `HistoricalDataStore`
-  - `IndicatorEngine`
-- Concurrency classes:
-  - `QuoteQueueManager`
-  - `StockDataProducer`
-  - `StockDataConsumer`
-  - `IndicatorExecutorManager`
-  - `IndicatorTask`
-- Chart helper:
-  - `ChartDataMapper`
-- Utility helpers:
-  - `InputValidator`
-  - `ErrorMessageMapper`
+## 20. How to Test
 
+Run all automated tests:
 
-
-### Phase 8: Validation, Monitoring and Runtime Safety
-
-Phase 8 completes the runtime polish layer around the existing producer, consumer, indicator executor and dynamic chart:
-
-- User-editable inputs are validated before work begins.
-- Window-size and worker-count errors are shown with natural-language messages and subtle field highlighting.
-- Status messages avoid raw Java exception text and focus on user-correctable actions.
-- `ThreadMonitorDialog` displays producer, consumer, Swing EDT, queue and indicator executor state.
-- Monitoring uses immutable `ThreadMonitorSnapshot` objects created by the controller.
-- The monitor refreshes with a Swing `Timer` only while the dialog is visible.
-- Queue pressure is visible as Normal, Elevated or High pressure.
-- Duplicate lifecycle actions are guarded so feed and calculation tasks are not started twice.
-- Shutdown disables actions, cancels active indicator work, stops feed services and terminates indicator workers.
-
-Monitoring workflow:
-
-```text
-Concurrency services
-    ↓
-DashboardController.createThreadMonitorSnapshot
-    ↓
-Swing EDT
-    ↓
-ThreadMonitorDialog
+```bash
+mvn clean test
 ```
 
-Indicator and chart work remains separated:
+Run package verification, including tests:
 
-- Indicator calculations still run on indicator worker threads.
-- Result delivery still uses `SwingUtilities.invokeLater`.
-- Chart rendering still happens on the Swing EDT.
-- The chart updates after explicit indicator calculation, not continuously for every quote.
+```bash
+mvn clean package
+```
 
-## Deliberately Excluded from Phase 8
+Manual GUI verification should be completed with `docs/MANUAL_TEST_CHECKLIST.md`.
 
-The following are not implemented in this phase:
+## 21. Screenshot Checklist
 
-- External stock API
-- Database logic
-- User authentication
-- PDF report generation
-- CSV export
-- Chart image export
-- New financial indicators
-- Automatic report writing
-- Final documentation screenshots
+Use `docs/SCREENSHOT_CHECKLIST.md` for report screenshots, including:
 
-## Planned Phase 9
+- initial dashboard,
+- feed running,
+- validation error,
+- background calculation,
+- completed result,
+- dynamic chart,
+- thread monitor,
+- test/build terminal output.
 
-Phase 9 is intended as the final coursework phase and may include:
+## 22. Known Limitations
 
-- Full code audit
-- Complete test execution
-- Stress and responsiveness testing
-- Screenshot capture
-- Final coursework documentation
-- Appendix and source-code references
-- Final Git merge and release tag
+- Quotes are hypothetical and generated locally; there is no external stock API.
+- Data is stored in memory only; there is no database.
+- The chart does not export images.
+- There is no CSV or PDF report export.
+- The application supports SMA and EMA only.
+- Indicator recalculation is explicit, not continuous for every new quote.
+- The Maven JAR is not a shaded standalone executable.
 
-These behaviours are planned only and are not complete in Phase 8.
+## 23. Requirement Traceability
+
+See `docs/REQUIREMENTS_TRACEABILITY.md` for the final requirement-by-requirement implementation matrix.
+
+## 24. Final Status
+
+MarketStream is ready for final coursework verification and release preparation. Automated tests cover core models, algorithms, queue behaviour, producer/consumer lifecycle, historical storage, indicator executor behaviour, chart data mapping and monitoring support. Final manual evidence should be collected using the provided checklists before submission.
