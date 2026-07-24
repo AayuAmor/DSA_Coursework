@@ -14,6 +14,9 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import javax.swing.BoxLayout;
 import javax.swing.JFrame;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 
 /**
@@ -27,6 +30,7 @@ public final class DashboardFrame extends JFrame {
   private final StockChartPanel stockChartPanel;
   private final IndicatorResultPanel indicatorResultPanel;
   private final StatusBarPanel statusBarPanel;
+  private final JMenuItem threadMonitorMenuItem;
 
   public DashboardFrame() {
     super(UIConstants.APPLICATION_TITLE);
@@ -37,6 +41,7 @@ public final class DashboardFrame extends JFrame {
     stockChartPanel = new StockChartPanel();
     indicatorResultPanel = new IndicatorResultPanel();
     statusBarPanel = new StatusBarPanel();
+    threadMonitorMenuItem = new JMenuItem("Thread Monitor");
 
     configureFrame();
     assembleLayout();
@@ -66,6 +71,10 @@ public final class DashboardFrame extends JFrame {
     return statusBarPanel;
   }
 
+  public JMenuItem getThreadMonitorMenuItem() {
+    return threadMonitorMenuItem;
+  }
+
   private void configureFrame() {
     setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
     setSize(UIConstants.INITIAL_WINDOW_SIZE);
@@ -73,6 +82,15 @@ public final class DashboardFrame extends JFrame {
     setLocationRelativeTo(null);
     getContentPane().setBackground(UIConstants.PALE_GREY);
     setLayout(new BorderLayout());
+    setJMenuBar(createMenuBar());
+  }
+
+  private JMenuBar createMenuBar() {
+    JMenuBar menuBar = new JMenuBar();
+    JMenu viewMenu = new JMenu("View");
+    viewMenu.add(threadMonitorMenuItem);
+    menuBar.add(viewMenu);
+    return menuBar;
   }
 
   private void assembleLayout() {

@@ -48,11 +48,27 @@ public final class InputValidator {
   ) {
     return (
       fieldName +
-      " must be a whole number from " +
+      " must be a whole number between " +
       minimum +
-      " to " +
+      " and " +
       maximum +
       "."
+    );
+  }
+
+  public static String insufficientHistoryError(
+    final String symbol,
+    final int required,
+    final int available
+  ) {
+    return (
+      "At least " +
+      required +
+      " " +
+      symbol +
+      " prices are required, but only " +
+      available +
+      " are available."
     );
   }
 }

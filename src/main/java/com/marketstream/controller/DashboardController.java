@@ -11,16 +11,20 @@ import com.marketstream.concurrency.StockDataProducer;
 import com.marketstream.model.AppStatus;
 import com.marketstream.model.IndicatorResult;
 import com.marketstream.model.StockQuote;
+import com.marketstream.model.ThreadMonitorSnapshot;
 import com.marketstream.service.HistoricalDataStore;
 import com.marketstream.service.StockPriceGenerator;
+import com.marketstream.util.ErrorMessageMapper;
 import com.marketstream.util.InputValidator;
 import com.marketstream.util.UIConstants;
 import com.marketstream.view.DashboardFrame;
+import com.marketstream.view.ThreadMonitorDialog;
 import com.marketstream.view.components.FeedControlPanel;
 import com.marketstream.view.components.FeedStatisticsPanel;
 import com.marketstream.view.components.IndicatorSettingsPanel;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
@@ -44,8 +48,11 @@ public final class DashboardController {
   private final IndicatorExecutorManager indicatorExecutorManager;
   private final AtomicLong calculationSequence;
   private Future<IndicatorResult> currentIndicatorFuture;
+  private ThreadMonitorDialog threadMonitorDialog;
+  private AppStatus currentStatus = AppStatus.IDLE;
   private long activeCalculationId;
   private long receivedQuoteCount;
+  private boolean shuttingDown;
 
   public DashboardController(final DashboardFrame dashboardFrame) {
     this(
@@ -121,6 +128,10 @@ public final class DashboardController {
       .getCancelButton()
       .addActionListener(event -> handleCancelCalculation());
 
+    dashboardFrame
+      .getThreadMonitorMenuItem()
+      .addActionListener(event -> showThreadMonitorDialog());
+
     dashboardFrame.addWindowListener(
       new WindowAdapter() {
         @Override
@@ -140,15 +151,15 @@ public final class DashboardController {
       quoteQueueManager.size(),
       quoteQueueManager.capacity()
     );
-    dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.IDLE);
+    updateApplicationStatus(
+      AppStatus.IDLE,
+      "Ready. Click Start Feed to begin."
+    );
     dashboardFrame.getStatusBarPanel().setProducerState("Stopped");
     dashboardFrame.getStatusBarPanel().setConsumerState("Stopped");
     dashboardFrame
       .getStatusBarPanel()
       .setQueueState(quoteQueueManager.size(), quoteQueueManager.capacity());
-    dashboardFrame
-      .getStatusBarPanel()
-      .setMessage("Ready. Click Start Feed to begin.");
   }
 
   private ProducerListener createProducerListener() {
@@ -169,9 +180,9 @@ public final class DashboardController {
       @Override
       public void onProducerStarted() {
         SwingUtilities.invokeLater(() -> {
-          dashboardFrame
-            .getStatusBarPanel()
-            .setApplicationStatus(AppStatus.FEED_ACTIVE);
+          if (!shuttingDown) {
+            updateApplicationStatus(AppStatus.FEED_ACTIVE, null);
+          }
           dashboardFrame.getStatusBarPanel().setProducerState("Running");
         });
       }
@@ -199,15 +210,12 @@ public final class DashboardController {
       public void onProducerError(final Throwable error) {
         SwingUtilities.invokeLater(() -> {
           dashboardFrame.getFeedControlPanel().setFeedRunning(false);
-          dashboardFrame
-            .getStatusBarPanel()
-            .setApplicationStatus(AppStatus.ERROR);
           dashboardFrame.getStatusBarPanel().setProducerState("Stopped");
-          dashboardFrame
-            .getStatusBarPanel()
-            .setMessage(
-              "Producer stopped after an error: " + error.getMessage()
-            );
+          updateApplicationStatus(
+            AppStatus.ERROR,
+            "Producer stopped after an error. " +
+              ErrorMessageMapper.toUserMessage(error)
+          );
         });
       }
     };
@@ -218,9 +226,9 @@ public final class DashboardController {
       @Override
       public void onConsumerStarted() {
         SwingUtilities.invokeLater(() -> {
-          dashboardFrame
-            .getStatusBarPanel()
-            .setApplicationStatus(AppStatus.FEED_ACTIVE);
+          if (!shuttingDown) {
+            updateApplicationStatus(AppStatus.FEED_ACTIVE, null);
+          }
           dashboardFrame.getStatusBarPanel().setConsumerState("Waiting");
         });
       }
@@ -261,16 +269,14 @@ public final class DashboardController {
       @Override
       public void onConsumerError(final Throwable error) {
         SwingUtilities.invokeLater(() -> {
+          requestFeedStop();
           dashboardFrame.getFeedControlPanel().setFeedRunning(false);
-          dashboardFrame
-            .getStatusBarPanel()
-            .setApplicationStatus(AppStatus.ERROR);
           dashboardFrame.getStatusBarPanel().setConsumerState("Stopped");
-          dashboardFrame
-            .getStatusBarPanel()
-            .setMessage(
-              "Consumer stopped after an error: " + error.getMessage()
-            );
+          updateApplicationStatus(
+            AppStatus.ERROR,
+            "Consumer stopped after an error. " +
+              ErrorMessageMapper.toUserMessage(error)
+          );
         });
       }
     };
@@ -285,28 +291,26 @@ public final class DashboardController {
     receivedQuoteCount++;
     dashboardFrame.getQuoteTablePanel().addQuote(quote);
     updateStatistics(receivedQuoteCount, queueSize, queueCapacity);
-    dashboardFrame
-      .getStatusBarPanel()
-      .setApplicationStatus(AppStatus.FEED_ACTIVE);
+    if (
+      !shuttingDown &&
+      currentStatus != AppStatus.CALCULATING &&
+      currentStatus != AppStatus.ERROR
+    ) {
+      updateApplicationStatus(AppStatus.FEED_ACTIVE, null);
+    }
     dashboardFrame
       .getStatusBarPanel()
       .setProducerState(stockDataProducer.isRunning() ? "Running" : "Stopped");
     dashboardFrame.getStatusBarPanel().setConsumerState("Processing");
     dashboardFrame.getStatusBarPanel().setQueueState(queueSize, queueCapacity);
-    dashboardFrame
-      .getStatusBarPanel()
-      .setMessage(
-        String.format(
-          "Consumed %s quote at $%.2f. History contains %d quotes.",
-          quote.getSymbol(),
-          quote.getPrice(),
-          totalHistoricalCount
-        )
-      );
   }
 
   private void handleStartFeed() {
-    if (stockDataProducer.isRunning() || stockDataConsumer.isRunning()) {
+    if (
+      shuttingDown ||
+      stockDataProducer.isRunning() ||
+      stockDataConsumer.isRunning()
+    ) {
       return;
     }
     int selectedDelay = dashboardFrame
@@ -316,37 +320,38 @@ public final class DashboardController {
     stockDataConsumer.start();
     stockDataProducer.start();
     dashboardFrame.getFeedControlPanel().setFeedRunning(true);
-    dashboardFrame
-      .getStatusBarPanel()
-      .setApplicationStatus(AppStatus.FEED_ACTIVE);
+    updateApplicationStatus(AppStatus.FEED_ACTIVE, null);
     dashboardFrame.getStatusBarPanel().setProducerState("Running");
     dashboardFrame.getStatusBarPanel().setConsumerState("Waiting");
     dashboardFrame
       .getStatusBarPanel()
       .setQueueState(quoteQueueManager.size(), quoteQueueManager.capacity());
-    dashboardFrame
-      .getStatusBarPanel()
-      .setMessage("Data feed started. Producer and consumer are running.");
+    updateApplicationStatus(
+      AppStatus.FEED_ACTIVE,
+      "Data feed started. Producer and consumer are running."
+    );
   }
 
   private void handleStopFeed() {
+    if (shuttingDown) {
+      return;
+    }
     requestFeedStop();
     dashboardFrame.getFeedControlPanel().setFeedRunning(false);
-    dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.STOPPED);
+    updateApplicationStatus(AppStatus.STOPPED, null);
     dashboardFrame.getStatusBarPanel().setProducerState("Stopped");
     dashboardFrame.getStatusBarPanel().setConsumerState("Stopped");
     dashboardFrame
       .getStatusBarPanel()
       .setQueueState(quoteQueueManager.size(), quoteQueueManager.capacity());
-    dashboardFrame
-      .getStatusBarPanel()
-      .setMessage(
-        "Data feed stopped safely. " +
-          quoteQueueManager.size() +
-          " quotes remain queued and " +
-          historicalDataStore.getTotalQuoteCount() +
-          " quotes are stored."
-      );
+    updateApplicationStatus(
+      AppStatus.STOPPED,
+      "Data feed stopped safely. " +
+        quoteQueueManager.size() +
+        " quotes remain queued and " +
+        historicalDataStore.getTotalQuoteCount() +
+        " quotes are stored."
+    );
   }
 
   private void handleDelayChanged() {
@@ -354,7 +359,7 @@ public final class DashboardController {
     int selectedDelay = feedControlPanel.getSelectedDelayMillis();
     feedControlPanel.setDelayText(selectedDelay);
     stockDataProducer.setDelayMillis(selectedDelay);
-    if (stockDataProducer.isRunning()) {
+    if (!shuttingDown && stockDataProducer.isRunning()) {
       dashboardFrame
         .getStatusBarPanel()
         .setMessage("Producer delay updated to " + selectedDelay + " ms.");
@@ -362,6 +367,20 @@ public final class DashboardController {
   }
 
   private void handleWindowClosing() {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    updateApplicationStatus(
+      AppStatus.SHUTTING_DOWN,
+      "Application is shutting down safely."
+    );
+    dashboardFrame.getFeedControlPanel().disableAllControls();
+    dashboardFrame.getIndicatorSettingsPanel().setControlsEnabled(false);
+    dashboardFrame.getThreadMonitorMenuItem().setEnabled(false);
+    if (threadMonitorDialog != null) {
+      threadMonitorDialog.dispose();
+    }
     requestFeedStop();
     Thread shutdownWaiter = new Thread(() -> {
       awaitFeedTermination();
@@ -415,6 +434,9 @@ public final class DashboardController {
     assert SwingUtilities.isEventDispatchThread() : "Indicator calculation must be submitted from the EDT";
     IndicatorSettingsPanel settingsPanel =
       dashboardFrame.getIndicatorSettingsPanel();
+    if (shuttingDown) {
+      return;
+    }
     if (isIndicatorCalculationActive()) {
       dashboardFrame
         .getStatusBarPanel()
@@ -425,6 +447,10 @@ public final class DashboardController {
     settingsPanel.clearValidationState();
     settingsPanel.resetProgress();
     String symbol = settingsPanel.getSelectedSymbol();
+    if (!isSupportedSymbol(symbol)) {
+      showValidationMessage("Please select a supported stock symbol.");
+      return;
+    }
 
     OptionalInt parsedPeriod = InputValidator.parseIntegerInRange(
       settingsPanel.getWindowSizeText(),
@@ -432,14 +458,13 @@ public final class DashboardController {
       UIConstants.MAX_INDICATOR_PERIOD
     );
     if (parsedPeriod.isEmpty()) {
-      settingsPanel.showWindowSizeValidationError();
-      showValidationMessage(
-        InputValidator.integerRangeError(
-          "Window Size",
-          UIConstants.MIN_INDICATOR_PERIOD,
-          UIConstants.MAX_INDICATOR_PERIOD
-        )
+      String message = InputValidator.integerRangeError(
+        "Window Size",
+        UIConstants.MIN_INDICATOR_PERIOD,
+        UIConstants.MAX_INDICATOR_PERIOD
       );
+      settingsPanel.showWindowSizeError(message);
+      showValidationMessage(message);
       return;
     }
 
@@ -449,10 +474,13 @@ public final class DashboardController {
       UIConstants.MAX_INDICATOR_WORKERS
     );
     if (parsedWorkers.isEmpty()) {
-      settingsPanel.showWorkerCountValidationError();
-      showValidationMessage(
-        "Worker Threads must be a whole number between 1 and 8."
+      String message = InputValidator.integerRangeError(
+        "Worker Threads",
+        UIConstants.MIN_INDICATOR_WORKERS,
+        UIConstants.MAX_INDICATOR_WORKERS
       );
+      settingsPanel.showWorkerCountError(message);
+      showValidationMessage(message);
       return;
     }
 
@@ -462,21 +490,18 @@ public final class DashboardController {
     try {
       prices = historicalDataStore.getPriceSnapshot(symbol);
     } catch (IllegalArgumentException exception) {
-      showValidationMessage(exception.getMessage());
+      showValidationMessage(ErrorMessageMapper.toUserMessage(exception));
       return;
     }
 
     if (prices.size() < period) {
-      settingsPanel.showWindowSizeValidationError();
-      showValidationMessage(
-        "At least " +
-          period +
-          " " +
-          symbol +
-          " prices are required, but only " +
-          prices.size() +
-          " are available."
+      String message = InputValidator.insufficientHistoryError(
+        symbol,
+        period,
+        prices.size()
       );
+      settingsPanel.showWindowSizeError(message);
+      showValidationMessage(message);
       return;
     }
 
@@ -492,26 +517,21 @@ public final class DashboardController {
       );
       settingsPanel.setCalculationRunning(true);
       settingsPanel.setProgress(0);
-      dashboardFrame
-        .getStatusBarPanel()
-        .setApplicationStatus(AppStatus.CALCULATING);
-      dashboardFrame
-        .getStatusBarPanel()
-        .setMessage(
-          "Indicator calculation submitted to background worker pool."
-        );
+      updateApplicationStatus(
+        AppStatus.CALCULATING,
+        "Calculating indicators for " + symbol + "..."
+      );
       currentIndicatorFuture = indicatorExecutorManager.submit(task);
     } catch (RuntimeException exception) {
       activeCalculationId = 0L;
       currentIndicatorFuture = null;
       settingsPanel.setCalculationRunning(false);
       settingsPanel.resetProgress();
-      dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.ERROR);
-      dashboardFrame
-        .getStatusBarPanel()
-        .setMessage(
-          "Indicator calculation could not start: " + exception.getMessage()
-        );
+      updateApplicationStatus(
+        AppStatus.ERROR,
+        "Indicator calculation could not start. " +
+          ErrorMessageMapper.toUserMessage(exception)
+      );
     }
   }
 
@@ -533,12 +553,10 @@ public final class DashboardController {
       public void onTaskStarted() {
         SwingUtilities.invokeLater(() -> {
           if (isCurrentCalculation(calculationId)) {
-            dashboardFrame
-              .getStatusBarPanel()
-              .setApplicationStatus(AppStatus.CALCULATING);
-            dashboardFrame
-              .getStatusBarPanel()
-              .setMessage("Indicator worker is calculating SMA and EMA.");
+            updateApplicationStatus(
+              AppStatus.CALCULATING,
+              "Indicator worker is calculating SMA and EMA."
+            );
           }
         });
       }
@@ -559,7 +577,9 @@ public final class DashboardController {
 
       @Override
       public void onTaskFailed(final Throwable error) {
-        SwingUtilities.invokeLater(() -> handleIndicatorFailed(calculationId));
+        SwingUtilities.invokeLater(() ->
+          handleIndicatorFailed(calculationId, error)
+        );
       }
     };
   }
@@ -576,20 +596,16 @@ public final class DashboardController {
     dashboardFrame.getStockChartPanel().displayResult(result);
     dashboardFrame.getIndicatorSettingsPanel().setProgress(100);
     restoreIndicatorControls();
-    dashboardFrame
-      .getStatusBarPanel()
-      .setApplicationStatus(resolvePostCalculationStatus());
-    dashboardFrame
-      .getStatusBarPanel()
-      .setMessage(
-        "Calculated and charted SMA and EMA for " +
-          result.getSymbol() +
-          " using period " +
-          result.getPeriod() +
-          ". Pool configured with " +
-          workerCount +
-          " workers."
-      );
+    updateApplicationStatus(
+      resolvePostCalculationStatus(),
+      "Calculated and charted SMA and EMA for " +
+        result.getSymbol() +
+        " using period " +
+        result.getPeriod() +
+        ". Pool configured with " +
+        workerCount +
+        " workers."
+    );
   }
 
   private void handleIndicatorCancelled(final long calculationId) {
@@ -598,24 +614,25 @@ public final class DashboardController {
     }
     dashboardFrame.getIndicatorSettingsPanel().resetProgress();
     restoreIndicatorControls();
-    dashboardFrame
-      .getStatusBarPanel()
-      .setApplicationStatus(resolvePostCalculationStatus());
-    dashboardFrame
-      .getStatusBarPanel()
-      .setMessage("Indicator calculation was cancelled.");
+    updateApplicationStatus(
+      resolvePostCalculationStatus(),
+      "Indicator calculation was cancelled."
+    );
   }
 
-  private void handleIndicatorFailed(final long calculationId) {
+  private void handleIndicatorFailed(
+    final long calculationId,
+    final Throwable error
+  ) {
     if (!isCurrentCalculation(calculationId)) {
       return;
     }
     dashboardFrame.getIndicatorSettingsPanel().resetProgress();
     restoreIndicatorControls();
-    dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.ERROR);
-    dashboardFrame
-      .getStatusBarPanel()
-      .setMessage("Indicator calculation failed. Please try again.");
+    updateApplicationStatus(
+      AppStatus.ERROR,
+      "Indicator calculation failed. " + ErrorMessageMapper.toUserMessage(error)
+    );
   }
 
   private void restoreIndicatorControls() {
@@ -635,8 +652,7 @@ public final class DashboardController {
   private void showValidationMessage(final String message) {
     dashboardFrame.getIndicatorSettingsPanel().resetProgress();
     dashboardFrame.getIndicatorSettingsPanel().setCalculationRunning(false);
-    dashboardFrame.getStatusBarPanel().setApplicationStatus(AppStatus.WARNING);
-    dashboardFrame.getStatusBarPanel().setMessage(message);
+    updateApplicationStatus(AppStatus.WARNING, message);
   }
 
   private AppStatus resolvePostCalculationStatus() {
@@ -648,18 +664,23 @@ public final class DashboardController {
 
   private void handleCancelCalculation() {
     assert SwingUtilities.isEventDispatchThread() : "Indicator cancellation must be requested from the EDT";
+    if (shuttingDown) {
+      return;
+    }
     if (!isIndicatorCalculationActive()) {
-      dashboardFrame
-        .getStatusBarPanel()
-        .setMessage("No indicator calculation is running.");
+      updateApplicationStatus(
+        AppStatus.WARNING,
+        "No indicator calculation is running."
+      );
       return;
     }
     long calculationId = activeCalculationId;
     boolean cancellationRequested = currentIndicatorFuture.cancel(true);
     if (cancellationRequested) {
-      dashboardFrame
-        .getStatusBarPanel()
-        .setMessage("Cancelling indicator calculation...");
+      updateApplicationStatus(
+        AppStatus.CALCULATING,
+        "Cancelling indicator calculation..."
+      );
       if (
         currentIndicatorFuture != null && currentIndicatorFuture.isCancelled()
       ) {
@@ -673,5 +694,117 @@ public final class DashboardController {
     if (future != null && !future.isDone()) {
       future.cancel(true);
     }
+  }
+
+  public ThreadMonitorSnapshot createThreadMonitorSnapshot() {
+    Future<IndicatorResult> future = currentIndicatorFuture;
+    boolean calculationActive = future != null && !future.isDone();
+    return new ThreadMonitorSnapshot(
+      stockDataProducer.isRunning(),
+      stockDataProducer.getOperationalState(),
+      stockDataConsumer.isRunning(),
+      stockDataConsumer.getOperationalState(),
+      quoteQueueManager.size(),
+      quoteQueueManager.capacity(),
+      indicatorExecutorManager.isShutdown()
+        ? 0
+        : indicatorExecutorManager.getConfiguredPoolSize(),
+      indicatorExecutorManager.isShutdown()
+        ? 0
+        : indicatorExecutorManager.getActiveWorkerCount(),
+      indicatorExecutorManager.isShutdown()
+        ? 0
+        : indicatorExecutorManager.getQueuedTaskCount(),
+      indicatorExecutorManager.isShutdown()
+        ? 0L
+        : indicatorExecutorManager.getCompletedTaskCount(),
+      calculationActive,
+      calculationState(future),
+      historicalDataStore.getTotalQuoteCount(),
+      stockDataProducer.getDelayMillis(),
+      LocalDateTime.now()
+    );
+  }
+
+  private void showThreadMonitorDialog() {
+    if (threadMonitorDialog == null || !threadMonitorDialog.isDisplayable()) {
+      threadMonitorDialog = new ThreadMonitorDialog(
+        dashboardFrame,
+        this::createThreadMonitorSnapshot
+      );
+    }
+    threadMonitorDialog.refreshSnapshot();
+    threadMonitorDialog.setVisible(true);
+    threadMonitorDialog.toFront();
+  }
+
+  private String calculationState(final Future<IndicatorResult> future) {
+    if (future == null) {
+      return "Idle";
+    }
+    if (future.isCancelled()) {
+      return "Cancelled";
+    }
+    if (future.isDone()) {
+      return "Completed";
+    }
+    return "Running";
+  }
+
+  private boolean isSupportedSymbol(final String symbol) {
+    if (symbol == null || symbol.isBlank()) {
+      return false;
+    }
+    String normalized = symbol.trim().toUpperCase(java.util.Locale.US);
+    return (
+      normalized.equals("AAPL") ||
+      normalized.equals("GOOG") ||
+      normalized.equals("MSFT")
+    );
+  }
+
+  private void updateApplicationStatus(
+    final AppStatus status,
+    final String message
+  ) {
+    if (status == null) {
+      return;
+    }
+    if (shouldApplyStatus(status, message)) {
+      currentStatus = status;
+      dashboardFrame.getStatusBarPanel().setApplicationStatus(status);
+    }
+    if (message != null && !message.isBlank()) {
+      dashboardFrame.getStatusBarPanel().setMessage(message);
+    }
+  }
+
+  private boolean shouldApplyStatus(
+    final AppStatus requestedStatus,
+    final String message
+  ) {
+    if (currentStatus == AppStatus.SHUTTING_DOWN) {
+      return requestedStatus == AppStatus.SHUTTING_DOWN;
+    }
+    if (currentStatus == AppStatus.ERROR) {
+      boolean explicitUserTransition =
+        message != null &&
+        !message.isBlank() &&
+        requestedStatus != AppStatus.WARNING;
+      return (
+        explicitUserTransition ||
+        requestedStatus == AppStatus.ERROR ||
+        requestedStatus == AppStatus.SHUTTING_DOWN
+      );
+    }
+    if (currentStatus == AppStatus.CALCULATING) {
+      return (
+        requestedStatus == AppStatus.CALCULATING ||
+        requestedStatus == AppStatus.ERROR ||
+        requestedStatus == AppStatus.SHUTTING_DOWN ||
+        !isIndicatorCalculationActive()
+      );
+    }
+    return true;
   }
 }

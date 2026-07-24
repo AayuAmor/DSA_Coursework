@@ -5,18 +5,35 @@ import com.marketstream.util.UIConstants;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JTextField;
+import javax.swing.border.Border;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 
 /**
  * Indicator input settings card. Worker thread controls are visible for coursework continuity;
  * thread-pool calculation support is introduced in Phase 6.
  */
 public final class IndicatorSettingsPanel extends JPanel {
+
+  private static final java.awt.Color VALIDATION_ERROR_BACKGROUND =
+    new java.awt.Color(255, 244, 244);
+  private static final Border NORMAL_FIELD_BORDER =
+    BorderFactory.createCompoundBorder(
+      BorderFactory.createLineBorder(UIConstants.LIGHT_GREY),
+      BorderFactory.createEmptyBorder(4, 8, 4, 8)
+    );
+  private static final Border ERROR_FIELD_BORDER =
+    BorderFactory.createCompoundBorder(
+      BorderFactory.createLineBorder(UIConstants.LATEST_RED),
+      BorderFactory.createEmptyBorder(4, 8, 4, 8)
+    );
 
   private final JComboBox<String> symbolComboBox;
   private final JTextField windowSizeField;
@@ -43,6 +60,9 @@ public final class IndicatorSettingsPanel extends JPanel {
     progressBar = createProgressBar();
     progressTextLabel = createProgressTextLabel();
     cancelButton.setEnabled(false);
+    windowSizeField.setBorder(NORMAL_FIELD_BORDER);
+    workerThreadsField.setBorder(NORMAL_FIELD_BORDER);
+    installValidationClearListeners();
 
     card.add(
       ComponentFactory.createSectionLabel("INDICATOR SETTINGS"),
@@ -89,16 +109,44 @@ public final class IndicatorSettingsPanel extends JPanel {
   }
 
   public void clearValidationState() {
-    windowSizeField.setBackground(UIConstants.WHITE);
-    workerThreadsField.setBackground(UIConstants.WHITE);
+    clearAllValidationErrors();
+  }
+
+  public void clearAllValidationErrors() {
+    clearWindowSizeError();
+    clearWorkerCountError();
   }
 
   public void showWindowSizeValidationError() {
-    windowSizeField.setBackground(UIConstants.PALE_GREY);
+    showWindowSizeError("Window Size is invalid.");
   }
 
   public void showWorkerCountValidationError() {
-    workerThreadsField.setBackground(UIConstants.PALE_GREY);
+    showWorkerCountError("Worker Threads is invalid.");
+  }
+
+  public void showWindowSizeError(final String message) {
+    showFieldError(windowSizeField, message);
+  }
+
+  public void showWorkerCountError(final String message) {
+    showFieldError(workerThreadsField, message);
+  }
+
+  public void clearWindowSizeError() {
+    clearFieldError(windowSizeField);
+  }
+
+  public void clearWorkerCountError() {
+    clearFieldError(workerThreadsField);
+  }
+
+  public void setControlsEnabled(final boolean enabled) {
+    calculateButton.setEnabled(enabled);
+    cancelButton.setEnabled(false);
+    symbolComboBox.setEnabled(enabled);
+    windowSizeField.setEnabled(enabled);
+    workerThreadsField.setEnabled(enabled);
   }
 
   public void setProgress(final int progress) {
@@ -109,6 +157,37 @@ public final class IndicatorSettingsPanel extends JPanel {
 
   public void resetProgress() {
     setProgress(0);
+  }
+
+  private void installValidationClearListeners() {
+    windowSizeField.getDocument().addDocumentListener(
+      new FieldValidationClearer() {
+        @Override
+        protected void clear() {
+          clearWindowSizeError();
+        }
+      }
+    );
+    workerThreadsField.getDocument().addDocumentListener(
+      new FieldValidationClearer() {
+        @Override
+        protected void clear() {
+          clearWorkerCountError();
+        }
+      }
+    );
+  }
+
+  private void showFieldError(final JTextField field, final String message) {
+    field.setBackground(VALIDATION_ERROR_BACKGROUND);
+    field.setBorder(ERROR_FIELD_BORDER);
+    field.setToolTipText(message);
+  }
+
+  private void clearFieldError(final JTextField field) {
+    field.setBackground(UIConstants.WHITE);
+    field.setBorder(NORMAL_FIELD_BORDER);
+    field.setToolTipText(null);
   }
 
   private JPanel createControlsPanel() {
@@ -147,6 +226,28 @@ public final class IndicatorSettingsPanel extends JPanel {
     label.setFont(UIConstants.BODY_BOLD_FONT);
     label.setForeground(UIConstants.DARK_GREY);
     return label;
+  }
+
+  private abstract static class FieldValidationClearer
+    implements DocumentListener
+  {
+
+    @Override
+    public void insertUpdate(final DocumentEvent event) {
+      clear();
+    }
+
+    @Override
+    public void removeUpdate(final DocumentEvent event) {
+      clear();
+    }
+
+    @Override
+    public void changedUpdate(final DocumentEvent event) {
+      clear();
+    }
+
+    protected abstract void clear();
   }
 
   private JProgressBar createProgressBar() {

@@ -42,7 +42,7 @@ Phase 6 moved indicator calculation off the Swing EDT and into a configurable wo
 
 ### Phase 7: Dynamic Price and Indicator Chart
 
-Phase 7 replaces static preview chart values with real calculated data from `IndicatorResult`:
+Phase 7 replaced static preview chart values with real calculated data from `IndicatorResult`:
 
 ```text
 Indicator Worker Thread
@@ -113,6 +113,7 @@ com.marketstream.Main
 
 - Main application entry point with FlatLaf setup
 - `DashboardFrame` main window
+- `ThreadMonitorDialog` runtime monitor
 - Data feed controls with Start/Stop lifecycle controls
 - Indicator settings with worker-count configuration and cancellation
 - Indicator result summary panel
@@ -124,6 +125,7 @@ com.marketstream.Main
   - `StockQuote`
   - `IndicatorResult`
   - `AppStatus`
+  - `ThreadMonitorSnapshot`
 - Service classes:
   - `StockPriceGenerator`
   - `HistoricalDataStore`
@@ -136,31 +138,69 @@ com.marketstream.Main
   - `IndicatorTask`
 - Chart helper:
   - `ChartDataMapper`
+- Utility helpers:
+  - `InputValidator`
+  - `ErrorMessageMapper`
 
-## Deliberately Excluded from Phase 7
+
+
+### Phase 8: Validation, Monitoring and Runtime Safety
+
+Phase 8 completes the runtime polish layer around the existing producer, consumer, indicator executor and dynamic chart:
+
+- User-editable inputs are validated before work begins.
+- Window-size and worker-count errors are shown with natural-language messages and subtle field highlighting.
+- Status messages avoid raw Java exception text and focus on user-correctable actions.
+- `ThreadMonitorDialog` displays producer, consumer, Swing EDT, queue and indicator executor state.
+- Monitoring uses immutable `ThreadMonitorSnapshot` objects created by the controller.
+- The monitor refreshes with a Swing `Timer` only while the dialog is visible.
+- Queue pressure is visible as Normal, Elevated or High pressure.
+- Duplicate lifecycle actions are guarded so feed and calculation tasks are not started twice.
+- Shutdown disables actions, cancels active indicator work, stops feed services and terminates indicator workers.
+
+Monitoring workflow:
+
+```text
+Concurrency services
+    ↓
+DashboardController.createThreadMonitorSnapshot
+    ↓
+Swing EDT
+    ↓
+ThreadMonitorDialog
+```
+
+Indicator and chart work remains separated:
+
+- Indicator calculations still run on indicator worker threads.
+- Result delivery still uses `SwingUtilities.invokeLater`.
+- Chart rendering still happens on the Swing EDT.
+- The chart updates after explicit indicator calculation, not continuously for every quote.
+
+## Deliberately Excluded from Phase 8
 
 The following are not implemented in this phase:
 
-- Continuous automatic indicator recalculation
-- Live price-only chart updates
-- Thread monitor dialog
-- Database logic
 - External stock API
-- Chart image export
-- CSV export
+- Database logic
+- User authentication
 - PDF report generation
-- Multiple chart tabs
-- Candlestick charts
-- Zoom and pan framework
-- External chart dependency
+- CSV export
+- Chart image export
+- New financial indicators
+- Automatic report writing
+- Final documentation screenshots
 
-## Planned Next Phase
+## Planned Phase 9
 
-A later phase may focus on:
+Phase 9 is intended as the final coursework phase and may include:
 
-- Complete validation and error polish
-- Application/thread monitor
-- Advanced status monitoring
-- Final testing and documentation
+- Full code audit
+- Complete test execution
+- Stress and responsiveness testing
+- Screenshot capture
+- Final coursework documentation
+- Appendix and source-code references
+- Final Git merge and release tag
 
-These behaviours are planned only and are not complete in the current phase.
+These behaviours are planned only and are not complete in Phase 8.

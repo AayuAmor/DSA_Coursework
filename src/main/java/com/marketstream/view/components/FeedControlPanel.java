@@ -74,6 +74,19 @@ public final class FeedControlPanel extends JPanel {
   public void setFeedRunning(final boolean running) {
     startFeedButton.setEnabled(!running);
     stopFeedButton.setEnabled(running);
+    speedSlider.setEnabled(true);
+  }
+
+  public void setControlsEnabled(final boolean enabled) {
+    startFeedButton.setEnabled(enabled && !stopFeedButton.isEnabled());
+    stopFeedButton.setEnabled(enabled && stopFeedButton.isEnabled());
+    speedSlider.setEnabled(enabled);
+  }
+
+  public void disableAllControls() {
+    startFeedButton.setEnabled(false);
+    stopFeedButton.setEnabled(false);
+    speedSlider.setEnabled(false);
   }
 
   private JPanel createControlsPanel() {
